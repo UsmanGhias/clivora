@@ -30,15 +30,9 @@ stable
 security definer
 set search_path = public
 as $$
-  select exists (
-    select 1
-    from public.admin_allowlist a
-    join public.profiles p on lower(p.email) = lower(a.email)
-    where p.id = auth.uid()
-      and a.is_super = true
-      and not coalesce(p.is_blocked, false)
-      and not coalesce(p.is_restricted, false)
-  );
+  select public.is_admin()
+    and public.is_allowlisted_admin(public.my_email())
+    and lower(public.my_email()) in ('usmanghias1@gmail.com', 'iusmanghias@gmail.com');
 $$;
 
 revoke all on function public.is_admin() from public, anon;
