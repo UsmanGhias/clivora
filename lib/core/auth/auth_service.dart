@@ -18,8 +18,8 @@ import '../../core/auth/supabase_auth_errors.dart';
 import '../../core/auth/user_roles.dart';
 import '../../core/cloud/supabase_auth_helper.dart';
 import '../../core/cloud/supabase_sync_service.dart';
-import '../../core/constants/admin_config.dart';
 import '../../core/constants/plan_limits.dart';
+import '../services/backup_crypto.dart';
 import '../../core/services/analytics_service.dart';
 import '../../core/services/admin_management_service.dart';
 import '../../core/services/automation_service.dart';
@@ -38,30 +38,57 @@ const _sessionUserIdKey = 'clivora_user_id';
 const kGoogleWebClientId =
     '976757530869-ap3ea6t2noq56o46tfokgdp6haj6ioqj.apps.googleusercontent.com';
 
-/// Salted SHA-256 password hash. Format: `v2:<saltHex>:<hashHex>`.
-/// Legacy unsalted hex hashes are still accepted and upgraded on next successful login.
+const _localKdfIterations = 100000;
+
+/// Iterated PBKDF2-HMAC-SHA256 local password hash (`v3:<iter>:<saltHex>:<hashHex>`).
+/// Legacy `v2:` salted and unsalted SHA-256 hashes are accepted once and rehashed on login.
 String hashPassword(String password, {String? saltHex}) {
+  final saltBytes = saltHex != null
+      ? utf8.encode(saltHex)
+      : BackupCrypto.randomBytes(16);
   final salt = saltHex ??
-      sha256
-          .convert(utf8.encode('${DateTime.now().microsecondsSinceEpoch}:${password.hashCode}'))
-          .toString()
-          .substring(0, 32);
-  final digest = sha256.convert(utf8.encode('$salt::$password')).toString();
-  return 'v2:$salt:$digest';
+      saltBytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  final derived = BackupCrypto.pbkdf2HmacSha256(
+    password: utf8.encode(password),
+    salt: utf8.encode(salt),
+    iterations: _localKdfIterations,
+    dkLen: 32,
+  );
+  final digestHex = derived.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  return 'v3:$_localKdfIterations:$salt:$digestHex';
 }
 
 bool verifyPassword(String password, String stored) {
   if (stored.isEmpty) return false;
+  if (stored.startsWith('v3:')) {
+    final parts = stored.split(':');
+    if (parts.length != 4) return false;
+    final iterations = int.tryParse(parts[1]);
+    if (iterations == null || iterations < 10000 || iterations > 2000000) {
+      return false;
+    }
+    final salt = parts[2];
+    final expectedHex = parts[3];
+    final actualBytes = BackupCrypto.pbkdf2HmacSha256(
+      password: utf8.encode(password),
+      salt: utf8.encode(salt),
+      iterations: iterations,
+      dkLen: 32,
+    );
+    final actualHex = actualBytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    return BackupCrypto.constantTimeEquals(utf8.encode(actualHex), utf8.encode(expectedHex));
+  }
   if (stored.startsWith('v2:')) {
     final parts = stored.split(':');
     if (parts.length != 3) return false;
     final salt = parts[1];
     final expected = parts[2];
     final actual = sha256.convert(utf8.encode('$salt::$password')).toString();
-    return actual == expected;
+    return BackupCrypto.constantTimeEquals(utf8.encode(actual), utf8.encode(expected));
   }
   // Legacy unsalted SHA-256
-  return sha256.convert(utf8.encode(password)).toString() == stored;
+  final legacy = sha256.convert(utf8.encode(password)).toString();
+  return BackupCrypto.constantTimeEquals(utf8.encode(legacy), utf8.encode(stored));
 }
 
 final authStateProvider = StateNotifierProvider<AuthNotifier, AsyncValue<User?>>((ref) {
@@ -167,11 +194,14 @@ class AuthNotifier extends StateNotifier<AsyncValue<User?>> {
     final trimmedEmail = email.trim().toLowerCase();
     if (name.trim().isEmpty) return 'Name is required';
     if (trimmedEmail.isEmpty || !trimmedEmail.contains('@')) return 'Valid email is required';
+    if (trimmedEmail.endsWith('@clivora.local')) {
+      return 'Reserved email domain cannot be registered.';
+    }
     if (password.length < 6) return 'Password must be at least 6 characters';
 
-    final isAdmin = kAdminEmails.contains(trimmedEmail);
+    const isAdmin = false;
     final type = AccountTypeGuard.normalizedAccountType(
-      isAdmin ? kAccountAdmin : accountType,
+      accountType,
       email: trimmedEmail,
     );
 
@@ -248,16 +278,14 @@ class AuthNotifier extends StateNotifier<AsyncValue<User?>> {
 
     var user = await _db.safeGetUserByEmail(trimmedEmail);
     user ??= await _db.recoverUserByEmail(trimmedEmail);
+    final cloudProfile = blockedProfile;
+    final isAdmin = cloudProfile?['role']?.toString() == 'admin';
     if (user == null) {
-      final isAdmin = kAdminEmails.contains(trimmedEmail);
-      final cloudProfile = await SupabaseAuthHelper.fetchOwnProfile();
       final cloudType = cloudProfile?['account_type'] as String?;
-      final type = isAdmin
-          ? kAccountAdmin
-          : AccountTypeGuard.normalizedAccountType(
-              loginAsType ?? cloudType ?? kAccountFreelancer,
-              email: trimmedEmail,
-            );
+      final type = AccountTypeGuard.normalizedAccountType(
+        loginAsType ?? cloudType ?? kAccountFreelancer,
+        email: trimmedEmail,
+      );
       if (loginAsType != null) {
         final expectedClient = loginAsType == kAccountClient;
         final cloudIsClient = cloudType == 'client';
@@ -284,28 +312,22 @@ class AuthNotifier extends StateNotifier<AsyncValue<User?>> {
       await _db.updateUser(user.copyWith(passwordHash: hashPassword(password), googleId: Value(cloudUid)));
     } else if (user.passwordHash.isNotEmpty &&
         verifyPassword(password, user.passwordHash) &&
-        !user.passwordHash.startsWith('v2:')) {
-      // Upgrade legacy unsalted hash to salted v2.
+        !user.passwordHash.startsWith('v3:')) {
+      // Upgrade legacy hash to PBKDF2 v3.
       await _db.updateUser(user.copyWith(passwordHash: hashPassword(password)));
     } else if (user.googleId != cloudUid) {
       await _db.updateUser(user.copyWith(googleId: Value(cloudUid)));
     }
 
-    final isAdmin = kAdminEmails.contains(trimmedEmail);
-    if (isAdmin) {
-      await _db.updateUser(user.copyWith(role: 'admin'));
+    final targetRole = isAdmin ? 'admin' : 'user';
+    if (user.role != targetRole) {
+      await _db.updateUser(user.copyWith(role: targetRole));
     }
 
     await _syncCloudSubscriptionPlan(user.id);
     await _syncCloudAvatar(user.id);
     await _setSession(user.id);
     _invalidateUserData();
-
-    if (isAdmin) {
-      try {
-        await ref.read(planLimitServiceProvider).setPlan(PlanLimits.proPlusPlan);
-      } catch (_) {}
-    }
     return null;
   }
 
@@ -344,14 +366,14 @@ class AuthNotifier extends StateNotifier<AsyncValue<User?>> {
       final cloudUid = SupabaseAuthHelper.currentUid;
       if (cloudUid == null) return 'Google sign-in failed: no Supabase session.';
 
-      final isAdmin = kAdminEmails.contains(email);
+      final ownProfile = await SupabaseAuthHelper.fetchOwnProfile();
+      final isAdmin = ownProfile?['role']?.toString() == 'admin';
       final displayName = googleUser.displayName ?? email.split('@').first;
       final requestedType = AccountTypeGuard.normalizedAccountType(
-        isAdmin ? kAccountAdmin : (accountType ?? kAccountFreelancer),
+        accountType ?? kAccountFreelancer,
         email: email,
       );
 
-      final ownProfile = await SupabaseAuthHelper.fetchOwnProfile();
       final cloudType = ownProfile?['account_type'] as String?;
       final cloudLocked = ownProfile?['account_type_locked'] as bool? ?? false;
 
@@ -635,7 +657,7 @@ class AuthNotifier extends StateNotifier<AsyncValue<User?>> {
       final confirmed = cloud?.emailConfirmedAt != null ||
           (cloud?.identities ?? const []).any((i) => i.provider == 'google') ||
           isAdminUser(user) ||
-          user.email.toLowerCase().endsWith('@clivora.local');
+          isGuestUser(user);
       if (confirmed && !user.emailVerified) {
         await _db.updateUser(user.copyWith(emailVerified: true));
         final refreshed = await _db.getUser(user.id);

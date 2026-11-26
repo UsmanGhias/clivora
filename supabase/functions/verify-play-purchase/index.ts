@@ -6,6 +6,14 @@ import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 
 const PACKAGE_NAME = "org.codcrafters.clivora";
+const ALLOWED_PRO_PRODUCTS = new Set([
+  "clivora_pro_freelancer_monthly",
+  "clivora_pro_client_monthly",
+]);
+const ALLOWED_PRO_PLUS_PRODUCTS = new Set([
+  "clivora_pro_plus_freelancer_monthly",
+  "clivora_pro_plus_client_monthly",
+]);
 
 interface ServiceAccount {
   client_email: string;
@@ -111,6 +119,13 @@ serve(async (req) => {
     return new Response(JSON.stringify({ error: "Missing productId or purchaseToken" }), { status: 400 });
   }
 
+  if (!ALLOWED_PRO_PRODUCTS.has(productId) && !ALLOWED_PRO_PLUS_PRODUCTS.has(productId)) {
+    return new Response(
+      JSON.stringify({ error: "Unsupported productId" }),
+      { status: 400, headers: { "Content-Type": "application/json" } },
+    );
+  }
+
   if (packageName !== PACKAGE_NAME) {
     return new Response(JSON.stringify({ error: "Invalid package name" }), {
       status: 400,
@@ -127,24 +142,25 @@ serve(async (req) => {
 
   const accessToken = await getGoogleAccessToken(sa);
   const url =
-    `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${packageName}/purchases/subscriptions/${productId}/tokens/${purchaseToken}`;
+    `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${packageName}/purchases/subscriptions/${encodeURIComponent(productId)}/tokens/${encodeURIComponent(purchaseToken)}`;
   const playRes = await fetch(url, {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
-  const playData = await playRes.json();
+  const playData = await playRes.json().catch(() => ({}));
 
   if (!playRes.ok) {
-    return new Response(JSON.stringify({ error: "Play API verification failed", detail: playData }), {
+    console.error("[verify-play-purchase] Google Play API failed:", playRes.status);
+    return new Response(JSON.stringify({ error: "Play API verification failed" }), {
       status: 400,
+      headers: { "Content-Type": "application/json" },
     });
   }
 
   const expiryMs = Number(playData.expiryTimeMillis ?? 0);
-  const active = expiryMs > Date.now() && playData.paymentState !== 0;
+  const active = Number.isFinite(expiryMs) && expiryMs > Date.now() && playData.paymentState !== 0;
   const expiresAt = expiryMs > 0 ? new Date(expiryMs).toISOString() : null;
   const status = active ? "active" : "expired";
-  const isPlus =
-    productId.includes("pro_plus") || productId.includes("plus");
+  const isPlus = ALLOWED_PRO_PLUS_PRODUCTS.has(productId);
   const plan = active ? (isPlus ? "pro_plus" : "pro") : "free";
 
   const admin = createClient(supabaseUrl, serviceKey);

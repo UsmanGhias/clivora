@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -92,7 +94,13 @@ class MilestoneService {
 
     final count = await db.watchInvoicesForUser(owner.id).first;
     final number = 'INV-M${milestone.id}-${count.length + 1}';
-    final lineItems = '[{"description":"Milestone: ${milestone.title.replaceAll('"', "'")}","quantity":1,"unitPrice":${milestone.amount}}]';
+    final lineItems = jsonEncode([
+      {
+        'description': 'Milestone: ${milestone.title}',
+        'quantity': 1,
+        'unitPrice': milestone.amount,
+      }
+    ]);
 
     final invoiceId = await db.into(db.invoices).insert(
           InvoicesCompanion.insert(

@@ -21,7 +21,7 @@ class EmailVerificationService {
   bool isVerified(User? user) {
     if (user == null) return false;
     if (isAdminUser(user)) return true;
-    if (user.email.toLowerCase().endsWith('@clivora.local')) return true; // guest preview
+    if (isGuestUser(user)) return true; // guest preview
     if (user.emailVerified) return true;
     final cloud = SupabaseAuthHelper.client.auth.currentUser;
     if (cloud?.emailConfirmedAt != null) return true;
@@ -34,7 +34,7 @@ class EmailVerificationService {
   Future<void> syncFromSupabase() async {
     final local = ref.read(authStateProvider).valueOrNull;
     if (local == null) return;
-    if (isAdminUser(local) || local.email.toLowerCase().endsWith('@clivora.local')) {
+    if (isAdminUser(local) || isGuestUser(local)) {
       if (!local.emailVerified) await _setLocalVerified(local, true);
       return;
     }

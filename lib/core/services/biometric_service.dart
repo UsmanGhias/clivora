@@ -16,10 +16,11 @@ final biometricServiceProvider = Provider<BiometricService>((ref) {
 
 /// Biometric unlock (Pro), prompts after configurable idle timeout.
 class BiometricService {
-  BiometricService(this.ref);
+  BiometricService(this.ref, [LocalAuthentication? auth])
+      : _auth = auth ?? LocalAuthentication();
 
   final Ref ref;
-  final _auth = LocalAuthentication();
+  final LocalAuthentication _auth;
 
   static const timeoutOptions = [5, 15, 30, 60];
   static const _timeoutKey = 'clivora_session_timeout_min';
@@ -109,16 +110,15 @@ class BiometricService {
     await prefs.setInt(_backgroundAtKey, DateTime.now().millisecondsSinceEpoch);
   }
 
-  void markSessionUnlocked() {
+  Future<void> markSessionUnlocked() async {
     _sessionUnlocked = true;
-    recordUnlock();
+    await recordUnlock();
   }
 
   /// True when biometric prompt is required (idle or background past timeout).
+  /// Fail closed if enabled: never skip checking merely due to transient plan lookup changes.
   Future<bool> shouldPromptUnlock() async {
     if (!await isEnabled) return false;
-    if (!await canUseBiometric()) return false;
-    if (!await isSupported) return false;
 
     final lockAfter = await lockAfterDuration;
     final now = DateTime.now();
@@ -140,8 +140,8 @@ class BiometricService {
       _sessionUnlocked = true;
       return true;
     }
-    if (!await canUseBiometric()) return true;
-    if (!await isSupported) return true;
+    // Fail closed when biometric lock is active and hardware becomes unavailable.
+    if (!await isSupported) return false;
     if (!force && !await shouldPromptUnlock()) return true;
     if (_promptInFlight) return false;
 

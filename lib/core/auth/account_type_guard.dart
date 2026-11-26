@@ -1,6 +1,5 @@
 import '../../data/database/database.dart';
 import '../auth/user_roles.dart';
-import '../constants/admin_config.dart';
 
 /// One email = one role. Freelancers and clients cannot share an account.
 class AccountTypeGuard {
@@ -9,9 +8,6 @@ class AccountTypeGuard {
     required String requestedType,
     User? existingLocal,
   }) {
-    final normalized = email.trim().toLowerCase();
-    if (kAdminEmails.contains(normalized)) return null;
-
     if (existingLocal != null) {
       return 'An account with this email already exists. Sign in instead.';
     }
@@ -44,7 +40,6 @@ class AccountTypeGuard {
   }) => validateSignInRole(user: user, loginAsType: loginAsType);
 
   static String normalizedAccountType(String? type, {required String email}) {
-    if (kAdminEmails.contains(email.trim().toLowerCase())) return kAccountAdmin;
     return type == kAccountClient ? kAccountClient : kAccountFreelancer;
   }
 }

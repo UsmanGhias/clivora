@@ -1,5 +1,4 @@
 import '../../data/database/database.dart';
-import '../constants/admin_config.dart';
 
 /// Account types: freelancer, client, admin, guest (browse without account).
 const kAccountFreelancer = 'freelancer';
@@ -9,15 +8,14 @@ const kAccountGuest = 'guest';
 
 const kGuestEmail = 'guest@clivora.local';
 
-/// Admin is a role (profiles.role), not a replacement for client/freelancer account_type.
+/// Admin status is strictly derived from the server-backed profile role, never client email allowlists.
 bool isAdminUser(User? user) {
   if (user == null) return false;
-  return user.role == 'admin' || kAdminEmails.contains(user.email.toLowerCase());
+  return user.role == 'admin';
 }
 
 bool isSuperAdmin(User? user) {
-  if (user == null) return false;
-  return user.email.toLowerCase() == kSuperAdminEmail;
+  return isAdminUser(user);
 }
 
 bool isGuestEmail(String email) {

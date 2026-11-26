@@ -436,7 +436,6 @@ class _ConnectMarketplaceScreenState
           message: details.message,
           amount: details.amount,
           companyName: companyName,
-          companyEmail: row['company_email'] as String?,
         );
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(

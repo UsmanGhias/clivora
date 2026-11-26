@@ -254,7 +254,8 @@ final appRouter = GoRouter(
       parentNavigatorKey: _rootNavigatorKey,
       path: '/customers/:id/edit',
       builder: (context, state) {
-        final id = int.parse(state.pathParameters['id']!);
+        final id = int.tryParse(state.pathParameters['id'] ?? '');
+        if (id == null || id <= 0) return const CustomersScreen();
         return CustomerFormScreen(customerId: id);
       },
     ),
@@ -267,7 +268,8 @@ final appRouter = GoRouter(
       parentNavigatorKey: _rootNavigatorKey,
       path: '/projects/:id/edit',
       builder: (context, state) {
-        final id = int.parse(state.pathParameters['id']!);
+        final id = int.tryParse(state.pathParameters['id'] ?? '');
+        if (id == null || id <= 0) return const ProjectsScreen();
         return ProjectFormScreen(projectId: id);
       },
     ),
@@ -275,7 +277,8 @@ final appRouter = GoRouter(
       parentNavigatorKey: _rootNavigatorKey,
       path: '/projects/:id/time',
       builder: (context, state) {
-        final id = int.parse(state.pathParameters['id']!);
+        final id = int.tryParse(state.pathParameters['id'] ?? '');
+        if (id == null || id <= 0) return const ProjectsScreen();
         return ProjectTimeTrackerScreen(projectId: id);
       },
     ),
@@ -283,7 +286,8 @@ final appRouter = GoRouter(
       parentNavigatorKey: _rootNavigatorKey,
       path: '/projects/:id/milestones',
       builder: (context, state) {
-        final id = int.parse(state.pathParameters['id']!);
+        final id = int.tryParse(state.pathParameters['id'] ?? '');
+        if (id == null || id <= 0) return const ProjectsScreen();
         return ProjectMilestonesScreen(projectId: id);
       },
     ),
@@ -301,7 +305,8 @@ final appRouter = GoRouter(
       parentNavigatorKey: _rootNavigatorKey,
       path: '/invoices/:id/edit',
       builder: (context, state) {
-        final id = int.parse(state.pathParameters['id']!);
+        final id = int.tryParse(state.pathParameters['id'] ?? '');
+        if (id == null || id <= 0) return const InvoicesScreen();
         return InvoiceFormScreen(invoiceId: id);
       },
     ),
@@ -319,7 +324,8 @@ final appRouter = GoRouter(
       parentNavigatorKey: _rootNavigatorKey,
       path: '/tasks/:id/edit',
       builder: (context, state) {
-        final id = int.parse(state.pathParameters['id']!);
+        final id = int.tryParse(state.pathParameters['id'] ?? '');
+        if (id == null || id <= 0) return const TasksScreen();
         return TaskFormScreen(taskId: id);
       },
     ),
@@ -337,7 +343,8 @@ final appRouter = GoRouter(
       parentNavigatorKey: _rootNavigatorKey,
       path: '/expenses/:id/edit',
       builder: (context, state) {
-        final id = int.parse(state.pathParameters['id']!);
+        final id = int.tryParse(state.pathParameters['id'] ?? '');
+        if (id == null || id <= 0) return const ExpensesScreen();
         return ExpenseFormScreen(expenseId: id);
       },
     ),
@@ -355,7 +362,8 @@ final appRouter = GoRouter(
       parentNavigatorKey: _rootNavigatorKey,
       path: '/notes/:id/edit',
       builder: (context, state) {
-        final id = int.parse(state.pathParameters['id']!);
+        final id = int.tryParse(state.pathParameters['id'] ?? '');
+        if (id == null || id <= 0) return const NotesScreen();
         return NoteFormScreen(noteId: id);
       },
     ),

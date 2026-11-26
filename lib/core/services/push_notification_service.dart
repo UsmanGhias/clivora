@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -18,6 +20,7 @@ class PushNotificationService {
 
   final Ref ref;
   String? _listeningUid;
+  StreamSubscription<dynamic>? _notifSub;
   final Set<String> _shownIds = {};
 
   Future<void> initialize() async {
@@ -28,10 +31,11 @@ class PushNotificationService {
   Future<void> _startListening() async {
     final uid = SupabaseAuthHelper.currentUid;
     if (uid == null || uid.isEmpty) return;
-    if (_listeningUid == uid) return;
+    if (_listeningUid == uid && _notifSub != null) return;
+    await _notifSub?.cancel();
     _listeningUid = uid;
 
-    ref.read(cloudNotificationRepositoryProvider).watchForUser(uid).listen(
+    _notifSub = ref.read(cloudNotificationRepositoryProvider).watchForUser(uid).listen(
       (notifications) async {
         if (notifications.isEmpty) return;
         final latest = notifications.first;
@@ -84,7 +88,10 @@ class PushNotificationService {
         );
   }
 
-  void dispose() {
+  Future<void> dispose() async {
+    await _notifSub?.cancel();
+    _notifSub = null;
     _listeningUid = null;
+    await ref.read(fcmServiceProvider).dispose();
   }
 }

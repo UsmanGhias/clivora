@@ -22,7 +22,11 @@ class NotificationDeepLink {
 
   static String? resolveRoute(String payload, {bool isClient = false}) {
     if (payload.startsWith('route:')) {
-      return payload.substring(6);
+      final raw = payload.substring(6).trim();
+      if (!raw.startsWith('/') || raw.startsWith('//') || raw.startsWith('/\\')) {
+        return '/notifications';
+      }
+      return raw;
     }
 
     String kind = payload;
@@ -32,6 +36,7 @@ class NotificationDeepLink {
       kind = parts.first;
       id = parts.length > 1 ? parts.sublist(1).join(':') : null;
     }
+    final validId = id != null && int.tryParse(id) != null && int.parse(id) > 0;
 
     switch (kind) {
       case 'message':
@@ -39,7 +44,7 @@ class NotificationDeepLink {
         return isClient ? '/client-messages' : '/freelancer-messages';
       case 'invoice':
       case 'payment':
-        if (id != null && id.isNotEmpty && !isClient) return '/invoices/$id/edit';
+        if (validId && !isClient) return '/invoices/$id/edit';
         return isClient ? '/client-invoices' : '/invoices';
       case 'quote':
         return isClient ? '/client-quotes' : '/quotes';
@@ -49,7 +54,7 @@ class NotificationDeepLink {
       case 'team_invite':
         return '/team-invites';
       case 'task':
-        if (id != null && id.isNotEmpty && !isClient) return '/tasks/$id/edit';
+        if (validId && !isClient) return '/tasks/$id/edit';
         return isClient ? '/client-tasks' : '/tasks';
       case 'project':
       case 'milestone':

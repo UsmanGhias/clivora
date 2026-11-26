@@ -1,47 +1,48 @@
 -- 20261119_proposal_amount_constraint_and_audit_hardening.sql
--- Schema hardening: Enforce positive proposal bids, full-text job discovery indexing, and event payload validation.
+-- Reconciled canonical migration aligned with clivora-os.
 
--- 1. Enforce Proposal Amount Integrity
--- Update legacy or zero-bid test entries to 1 USD prior to applying constraint
-update public.connect_proposals 
-set amount = 1 
-where amount <= 0 or amount is null;
+UPDATE public.connect_proposals
+SET amount = 1
+WHERE amount <= 0 OR amount IS NULL;
 
-do $$
-begin
-  if not exists (
-    select 1 from pg_constraint 
-    where conname = 'connect_proposals_positive_amount'
-  ) then
-    alter table public.connect_proposals 
-      add constraint connect_proposals_positive_amount check (amount > 0);
-  end if;
-end $$;
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'connect_proposals_positive_amount'
+  ) THEN
+    ALTER TABLE public.connect_proposals
+      ADD CONSTRAINT connect_proposals_positive_amount CHECK (amount > 0);
+  END IF;
+END $$;
 
--- 2. Optimize Job Discovery Layer with GIN Full-Text Search
-create index if not exists idx_jobs_active_search 
-on public.connect_jobs using gin (to_tsvector('english', title || ' ' || coalesce(description, ''))) 
-where is_active = true or status = 'active';
+CREATE INDEX IF NOT EXISTS idx_jobs_active_search
+ON public.connect_jobs USING gin (to_tsvector('english', title || ' ' || coalesce(description, '')))
+WHERE status = 'published';
 
--- 3. Audit Trail Payload Integrity
--- Drop empty events at database level and require valid payload
-create or replace function public.reject_empty_events()
-returns trigger as $$
-begin
-  if new.payload is null or trim(new.payload) = '' or new.payload = '{}' then
-    return null; -- Silently drop unpopulated empty telemetry events
-  end if;
-  return new;
-end;
-$$ language plpgsql;
+CREATE INDEX IF NOT EXISTS idx_connect_jobs_claimed_by
+ON public.connect_jobs (claimed_by)
+WHERE claimed_by IS NOT NULL;
 
-drop trigger if exists trg_reject_empty_events on public.clivora_events;
-create trigger trg_reject_empty_events
-  before insert on public.clivora_events
-  for each row execute function public.reject_empty_events();
+CREATE INDEX IF NOT EXISTS idx_connect_jobs_posted_by
+ON public.connect_jobs (posted_by)
+WHERE posted_by IS NOT NULL;
 
--- 4. Invoice Audit Timestamps
-alter table public.crm_invoices 
-add column if not exists updated_at timestamptz default now();
+UPDATE public.clivora_events
+SET payload = jsonb_build_object('event', event_type, 'legacy_backfill', true, 'cleaned_at', now())
+WHERE payload IS NULL OR payload = '{}'::jsonb OR payload = 'null'::jsonb;
 
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'clivora_events_valid_payload'
+  ) THEN
+    ALTER TABLE public.clivora_events
+      ADD CONSTRAINT clivora_events_valid_payload CHECK (payload IS NOT NULL AND payload <> '{}'::jsonb);
+  END IF;
+END $$;
 
+ALTER TABLE public.crm_invoices
+ADD COLUMN IF NOT EXISTS updated_at timestamptz DEFAULT now();
+
+ALTER FUNCTION public.process_outreach_clients_batch(integer) SET search_path = public, pg_temp;

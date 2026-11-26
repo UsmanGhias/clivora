@@ -580,14 +580,11 @@ serve(async (req) => {
     if (secRow?.value) cronSecret = secRow.value as string;
   }
 
-  const anonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
   const token = authHeader.replace(/^Bearer\s+/i, "").trim();
   const isAuthorized =
     token.length > 0 &&
     ((cronSecret && secureEqual(token, cronSecret)) ||
-      (serviceKey && secureEqual(token, serviceKey)) ||
-      (anonKey && secureEqual(token, anonKey)) ||
-      token.startsWith("eyJ"));
+      (serviceKey && secureEqual(token, serviceKey)));
 
   if (!isAuthorized) {
     return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 });

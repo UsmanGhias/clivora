@@ -189,7 +189,7 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Text(
-                      'Only $kSuperAdminEmail can add admins. User must already have a CLIVORA account.',
+                      'Only workspace admins can add admins. User must already have a CLIVORA account.',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                     const SizedBox(height: 12),

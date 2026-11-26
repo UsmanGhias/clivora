@@ -74,6 +74,7 @@ const clientShellRoutes = {
   '/client-link-freelancer',
   '/client-account',
   '/client-tasks',
+  '/shared-tasks',
   '/client-hub',
   '/client-quotes',
   '/client-payments',

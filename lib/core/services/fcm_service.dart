@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:firebase_core/firebase_core.dart';
@@ -5,6 +6,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../auth/auth_service.dart';
 import '../auth/user_roles.dart';
 import '../cloud/supabase_auth_helper.dart';
 import 'local_notification_service.dart';
@@ -24,6 +26,9 @@ class FcmService {
   FcmService(this.ref);
   final Ref ref;
   bool _ready = false;
+  StreamSubscription<RemoteMessage>? _foregroundSub;
+  StreamSubscription<RemoteMessage>? _openedSub;
+  StreamSubscription<String>? _tokenRefreshSub;
 
   Future<void> initialize() async {
     if (_ready) return;
@@ -42,14 +47,17 @@ class FcmService {
         sound: true,
       );
 
-      FirebaseMessaging.onMessage.listen(_onForeground);
-      FirebaseMessaging.onMessageOpenedApp.listen(_onOpened);
+      await _foregroundSub?.cancel();
+      await _openedSub?.cancel();
+      await _tokenRefreshSub?.cancel();
+      _foregroundSub = FirebaseMessaging.onMessage.listen(_onForeground);
+      _openedSub = FirebaseMessaging.onMessageOpenedApp.listen(_onOpened);
       final initial = await messaging.getInitialMessage();
       if (initial != null) {
         _onOpened(initial);
       }
 
-      messaging.onTokenRefresh.listen(_upsertToken);
+      _tokenRefreshSub = messaging.onTokenRefresh.listen(_upsertToken);
       final token = await messaging.getToken();
       if (token != null) await _upsertToken(token);
       _ready = true;
@@ -103,7 +111,17 @@ class FcmService {
     final kind = message.data['kind']?.toString() ?? 'info';
     final entityId = message.data['entity_id']?.toString();
     final payload = entityId != null && entityId.isNotEmpty ? '$kind:$entityId' : kind;
-    final isClient = isClientUser(null); // refined by auth when available
+    final user = ref.read(authStateProvider).valueOrNull;
+    final isClient = isClientUser(user);
     NotificationDeepLink.open(payload, isClient: isClient);
+  }
+
+  Future<void> dispose() async {
+    await _foregroundSub?.cancel();
+    await _openedSub?.cancel();
+    await _tokenRefreshSub?.cancel();
+    _foregroundSub = null;
+    _openedSub = null;
+    _tokenRefreshSub = null;
   }
 }

@@ -9,6 +9,15 @@ import { sendSmtpEmail, smtpConfigured } from "./smtp_send.ts";
 
 const BATCH = 40;
 
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function secureEqual(left: string, right: string): boolean {
   const a = new TextEncoder().encode(left);
   const b = new TextEncoder().encode(right);
@@ -118,13 +127,18 @@ serve(async (req) => {
       const due = inv.due_date
         ? new Date(inv.due_date).toLocaleDateString()
         : "soon";
+      const safeClient = escapeHtml(clientName);
+      const safeNumber = escapeHtml(String(number));
+      const safeAmount = escapeHtml(amount);
+      const safeOwner = escapeHtml(ownerName);
+      const safeDue = escapeHtml(due);
       const subject = `Payment reminder: Invoice ${number}`;
       const html = `
         <div style="font-family:system-ui,sans-serif;max-width:560px;margin:0 auto;color:#0f172a">
           <h2 style="color:#0d9488">CLIVORA payment reminder</h2>
-          <p>Hi ${clientName},</p>
-          <p>This is a friendly reminder that invoice <strong>${number}</strong>
-          (${amount}) from <strong>${ownerName}</strong> was due on <strong>${due}</strong>.</p>
+          <p>Hi ${safeClient},</p>
+          <p>This is a friendly reminder that invoice <strong>${safeNumber}</strong>
+          (${safeAmount}) from <strong>${safeOwner}</strong> was due on <strong>${safeDue}</strong>.</p>
           <p>Please arrange payment at your earliest convenience. If you already paid, you can ignore this email.</p>
           <p style="color:#64748b;font-size:12px">Sent via CLIVORA · clivora.io</p>
         </div>

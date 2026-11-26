@@ -91,16 +91,40 @@ class VaultService {
     return VaultSaveResult.saved(dest);
   }
 
+  static bool isAllowedArchiveUrl(Uri? uri) {
+    if (uri == null || uri.scheme.toLowerCase() != 'https') return false;
+    final host = uri.host.toLowerCase();
+    if (host.isEmpty ||
+        host == 'localhost' ||
+        host == '127.0.0.1' ||
+        host == '::1' ||
+        host.endsWith('.local') ||
+        host.startsWith('10.') ||
+        host.startsWith('192.168.') ||
+        RegExp(r'^172\.(1[6-9]|2\d|3[01])\.').hasMatch(host)) {
+      return false;
+    }
+    return true;
+  }
+
   static Future<VaultSaveResult> archiveChatImageFromUrl({
     required String url,
     required String? plan,
   }) async {
     try {
-      final response = await http.get(Uri.parse(url));
+      final parsed = Uri.tryParse(url.trim());
+      if (!isAllowedArchiveUrl(parsed)) {
+        return VaultSaveResult.failed('Only valid HTTPS URLs can be archived');
+      }
+      final response = await http.get(parsed!).timeout(const Duration(seconds: 20));
       if (response.statusCode != 200) {
         return VaultSaveResult.failed('Download failed (${response.statusCode})');
       }
-      final ext = url.contains('.png') ? '.png' : '.jpg';
+      if (response.bodyBytes.length > 25 * 1024 * 1024) {
+        return VaultSaveResult.failed('File exceeds 25 MB limit');
+      }
+      final pathLower = parsed.path.toLowerCase();
+      final ext = pathLower.endsWith('.png') ? '.png' : '.jpg';
       return await archiveChatImageBytes(bytes: response.bodyBytes, plan: plan, ext: ext);
     } catch (e) {
       debugPrint('Vault archive from URL: $e');

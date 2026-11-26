@@ -9,9 +9,9 @@ const BRAND = {
   muted: "#64748B",
   surface: "#F8FAFC",
   border: "#E2E8F0",
-  webUrl: (Deno.env.get("SITE_URL") ?? "http://localhost:3000").replace(/\/+$/, ""),
-  playUrl: Deno.env.get("PLAY_STORE_URL") || (Deno.env.get("SITE_URL") ?? "http://localhost:3000"),
-  supportEmail: Deno.env.get("SUPPORT_EMAIL") ?? "support@example.com",
+  webUrl: (Deno.env.get("SITE_URL") ?? "https://clivora.io").replace(/\/+$/, ""),
+  playUrl: Deno.env.get("PLAY_STORE_URL") || (Deno.env.get("SITE_URL") ?? "https://clivora.io"),
+  supportEmail: Deno.env.get("SUPPORT_EMAIL") ?? "contact@clivora.io",
   company: Deno.env.get("OPERATOR_NAME") ?? "CLIVORA",
 };
 
@@ -35,6 +35,8 @@ function sanitizeUrl(raw: string | undefined): string | undefined {
       "clivora.io",
       "www.clivora.io",
       "play.google.com",
+      "usmanghias.co.uk",
+      "www.usmanghias.co.uk",
     ]);
     try {
       const brandHost = new URL(BRAND.webUrl).hostname.toLowerCase();

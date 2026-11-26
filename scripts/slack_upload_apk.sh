@@ -13,7 +13,7 @@ if [[ -z "$TOKEN" ]]; then
 fi
 
 if [[ -z "$APK_PATH" ]]; then
-  VER=$(rg '^version:' pubspec.yaml | awk '{print $2}' | cut -d+ -f1)
+  VER=$(grep '^version:' pubspec.yaml | awk '{print $2}' | cut -d+ -f1)
   APK_PATH="releases/clivora-${VER}.apk"
 fi
 
@@ -24,7 +24,7 @@ fi
 
 FILENAME=$(basename "$APK_PATH")
 FILESIZE=$(wc -c < "$APK_PATH" | tr -d ' ')
-TITLE="CLIVORA test build — ${FILENAME}"
+TITLE="CLIVORA test build - ${FILENAME}"
 COMMENT="CLIVORA Android test APK for device QA. Install on device (allow unknown sources if sideloading). Reply in thread with issues."
 
 echo "Requesting Slack upload URL for $FILENAME ($FILESIZE bytes)..."
@@ -35,7 +35,7 @@ UPLOAD_JSON=$(curl -fsS -X POST "https://slack.com/api/files.getUploadURLExterna
   --data-urlencode "filename=$FILENAME" \
   --data-urlencode "length=$FILESIZE")
 
-if ! echo "$UPLOAD_JSON" | rg -q '"ok":true'; then
+if ! echo "$UPLOAD_JSON" | grep -q '"ok":true'; then
   echo "ERROR: files.getUploadURLExternal failed:"
   echo "$UPLOAD_JSON"
   exit 1
@@ -50,20 +50,22 @@ curl -fsS -X POST "$UPLOAD_URL" \
   --data-binary @"$APK_PATH" > /dev/null
 
 echo "Completing upload to channel $CHANNEL_ID..."
+PAYLOAD_JSON=$(FILE_ID="$FILE_ID" TITLE="$TITLE" CHANNEL_ID="$CHANNEL_ID" COMMENT="$COMMENT" python3 - <<'PY'
+import json
+import os
+print(json.dumps({
+  "files": [{"id": os.environ["FILE_ID"], "title": os.environ["TITLE"]}],
+  "channel_id": os.environ["CHANNEL_ID"],
+  "initial_comment": os.environ["COMMENT"],
+}))
+PY
+)
 COMPLETE_JSON=$(curl -fsS -X POST "https://slack.com/api/files.completeUploadExternal" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json; charset=utf-8" \
-  -d "$(python3 - <<PY
-import json
-print(json.dumps({
-  "files": [{"id": "$FILE_ID", "title": "$TITLE"}],
-  "channel_id": "$CHANNEL_ID",
-  "initial_comment": "$COMMENT",
-}))
-PY
-)")
+  -d "$PAYLOAD_JSON")
 
-if ! echo "$COMPLETE_JSON" | rg -q '"ok":true'; then
+if ! echo "$COMPLETE_JSON" | grep -q '"ok":true'; then
   echo "ERROR: files.completeUploadExternal failed:"
   echo "$COMPLETE_JSON"
   exit 1

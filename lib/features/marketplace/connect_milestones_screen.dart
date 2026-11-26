@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 
-import '../../core/auth/auth_service.dart';
+import '../../core/cloud/supabase_auth_helper.dart';
 import '../../core/services/marketplace/connect_marketplace_service.dart';
 import '../../core/theme/clivora_colors.dart';
 import '../../core/utils/currency_formatter.dart';
@@ -53,46 +54,46 @@ class _ConnectMilestonesScreenState
 
   Future<void> _submitDeliverable(Map<String, dynamic> row) async {
     final noteCtrl = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Submit Deliverable'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Add completion notes or links to your work. The client will have 14 days to review before escrow funds auto-release.',
-              style: TextStyle(fontSize: 13, color: Colors.black87),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: noteCtrl,
-              maxLines: 4,
-              decoration: const InputDecoration(
-                hintText: 'Describe completed deliverables, repository links, or files...',
-                border: OutlineInputBorder(),
+    try {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Submit Deliverable'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Add completion notes or links to your work. The client will have 14 days to review before escrow funds auto-release.',
+                style: TextStyle(fontSize: 13, color: Colors.black87),
               ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: noteCtrl,
+                maxLines: 4,
+                decoration: const InputDecoration(
+                  hintText: 'Describe completed deliverables, repository links, or files...',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              style: FilledButton.styleFrom(backgroundColor: ClivoraColors.primary),
+              child: const Text('Submit Work'),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: FilledButton.styleFrom(backgroundColor: ClivoraColors.primary),
-            child: const Text('Submit Work'),
-          ),
-        ],
-      ),
-    );
+      );
 
-    if (ok != true || noteCtrl.text.trim().isEmpty) return;
+      if (ok != true || noteCtrl.text.trim().isEmpty) return;
 
-    try {
       final svc = ref.read(connectMarketplaceServiceProvider);
       await svc.submitMilestoneDeliverable(
         milestoneId: row['id'] as String,
@@ -108,6 +109,8 @@ class _ConnectMilestonesScreenState
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Error: $e'), backgroundColor: ClivoraColors.errorRed),
       );
+    } finally {
+      Future<void>.delayed(const Duration(milliseconds: 300), noteCtrl.dispose);
     }
   }
 
@@ -153,46 +156,46 @@ class _ConnectMilestonesScreenState
 
   Future<void> _raiseDispute(Map<String, dynamic> row) async {
     final reasonCtrl = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Raise Escrow Dispute'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Disputing pauses the 14-day auto-release timer and flags the contract for mediator arbitration.',
-              style: TextStyle(fontSize: 13, color: Colors.black87),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: reasonCtrl,
-              maxLines: 3,
-              decoration: const InputDecoration(
-                hintText: 'State specific issues with the deliverables...',
-                border: OutlineInputBorder(),
+    try {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Raise Escrow Dispute'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Disputing pauses the 14-day auto-release timer and flags the contract for mediator arbitration.',
+                style: TextStyle(fontSize: 13, color: Colors.black87),
               ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: reasonCtrl,
+                maxLines: 3,
+                decoration: const InputDecoration(
+                  hintText: 'State specific issues with the deliverables...',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              style: FilledButton.styleFrom(backgroundColor: ClivoraColors.errorRed),
+              child: const Text('File Dispute'),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: FilledButton.styleFrom(backgroundColor: ClivoraColors.errorRed),
-            child: const Text('File Dispute'),
-          ),
-        ],
-      ),
-    );
+      );
 
-    if (ok != true || reasonCtrl.text.trim().isEmpty) return;
+      if (ok != true || reasonCtrl.text.trim().isEmpty) return;
 
-    try {
       final svc = ref.read(connectMarketplaceServiceProvider);
       await svc.disputeMilestone(
         milestoneId: row['id'] as String,
@@ -208,13 +211,31 @@ class _ConnectMilestonesScreenState
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Error: $e'), backgroundColor: ClivoraColors.errorRed),
       );
+    } finally {
+      Future<void>.delayed(const Duration(milliseconds: 300), reasonCtrl.dispose);
+    }
+  }
+
+  Future<void> _fundEscrowViaWeb(Map<String, dynamic> row) async {
+    final id = row['id']?.toString();
+    if (id == null || id.isEmpty) return;
+    final uri = Uri.parse(
+      'https://clivora.io/checkout/escrow?milestone=${Uri.encodeQueryComponent(id)}',
+    );
+    final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!launched && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not open escrow checkout in browser.'),
+          backgroundColor: ClivoraColors.errorRed,
+        ),
+      );
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final user = ref.watch(authStateProvider).valueOrNull;
-    final myUid = user?.id.toString();
+    final myUid = SupabaseAuthHelper.currentUid;
 
     final filtered = _filter == 'all'
         ? _milestones
@@ -466,6 +487,16 @@ class _ConnectMilestonesScreenState
           Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
+              if (isClient && (status == 'pending' || status == 'pending_funding'))
+                FilledButton.icon(
+                  onPressed: () => _fundEscrowViaWeb(row),
+                  icon: const Icon(Icons.lock_outline, size: 16),
+                  label: const Text('Fund Escrow'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: ClivoraColors.primary,
+                    textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                  ),
+                ),
               if (isFreelancer && status == 'funded')
                 FilledButton.icon(
                   onPressed: () => _submitDeliverable(row),

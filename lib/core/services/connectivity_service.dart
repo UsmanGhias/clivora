@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 final connectivityServiceProvider = Provider<ConnectivityService>((ref) {
-  return ConnectivityService(ref);
+  final service = ConnectivityService(ref);
+  ref.onDispose(service.dispose);
+  return service;
 });
 
 final isOnlineProvider = StreamProvider<bool>((ref) {
@@ -16,6 +20,7 @@ class ConnectivityService {
   final Ref ref;
 
   final _connectivity = Connectivity();
+  StreamSubscription<List<ConnectivityResult>>? _subscription;
   bool _wasOffline = false;
   bool? _lastOnline;
 
@@ -36,7 +41,8 @@ class ConnectivityService {
   }
 
   void startListening(void Function(bool online) onChange) {
-    _connectivity.onConnectivityChanged.listen((results) async {
+    _subscription?.cancel();
+    _subscription = _connectivity.onConnectivityChanged.listen((results) async {
       final online = _isOnline(results);
       if (_lastOnline == online) return;
       if (_wasOffline && online) {
@@ -47,5 +53,10 @@ class ConnectivityService {
       _wasOffline = !online;
       _lastOnline = online;
     });
+  }
+
+  void dispose() {
+    _subscription?.cancel();
+    _subscription = null;
   }
 }

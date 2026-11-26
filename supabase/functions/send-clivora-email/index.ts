@@ -69,8 +69,7 @@ serve(async (req) => {
   if (!smtpConfigured()) {
     return new Response(
       JSON.stringify({
-        error:
-          "Email not configured. Set RESEND_API_KEY or SMTP_HOST, SMTP_USER, SMTP_PASS on Edge Function secrets.",
+        error: "Email not configured. Set SMTP_HOST, SMTP_USER, SMTP_PASS on Edge Function secrets.",
       }),
       { status: 503 },
     );
@@ -121,26 +120,40 @@ serve(async (req) => {
   const subject = (body.subject ?? "").trim();
   const purpose = (body.purpose ?? "").trim();
 
-  if (!to.includes("@") || !subject) {
-    return new Response(JSON.stringify({ error: "Missing to or subject" }), { status: 400 });
+  if (
+    !to ||
+    /[\r\n]/.test(to) ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to) ||
+    !subject ||
+    /[\r\n]/.test(subject) ||
+    subject.length > 200
+  ) {
+    return new Response(JSON.stringify({ error: "Invalid recipient or subject" }), { status: 400 });
   }
   if (!ALLOWED.has(purpose)) {
     return new Response(JSON.stringify({ error: "Purpose not allowed" }), { status: 403 });
   }
 
-  if (purpose === "admin_notice" && !isServiceRole) {
+  if (
+    (purpose === "admin_notice" || purpose === "job_claim" || purpose === "proposal_received") &&
+    !isServiceRole
+  ) {
     if (!serviceKey || !senderUid) {
-      return new Response(JSON.stringify({ error: "Admin email not configured" }), { status: 503 });
+      return new Response(JSON.stringify({ error: "Elevated email role required" }), { status: 403 });
     }
     const adminCheck = createClient(supabaseUrl, serviceKey);
     const { data: profile } = await adminCheck
       .from("profiles")
-      .select("role, account_type")
+      .select("role, account_type, is_blocked, is_restricted")
       .eq("id", senderUid)
       .maybeSingle();
-    const isAdmin = profile?.role === "admin" || profile?.account_type === "admin";
+    const isAdmin =
+      profile &&
+      !profile.is_blocked &&
+      !profile.is_restricted &&
+      (profile.role === "admin" || profile.account_type === "admin");
     if (!isAdmin) {
-      return new Response(JSON.stringify({ error: "Admin only" }), { status: 403 });
+      return new Response(JSON.stringify({ error: "Server or admin role required" }), { status: 403 });
     }
   }
 

@@ -12,6 +12,7 @@ import '../auth/auth_service.dart';
 import '../../data/database/database.dart';
 import '../../data/database/user_scoped_queries.dart';
 import '../../data/providers/app_providers.dart';
+import 'backup_crypto.dart';
 import 'last_login_service.dart';
 
 final backupRestoreServiceProvider = Provider<BackupRestoreService>((ref) {
@@ -64,10 +65,7 @@ class BackupRestoreService {
     final data = await exportWorkspace();
     var content = jsonEncode(data);
     if (password != null && password.isNotEmpty) {
-      content = jsonEncode({
-        'encrypted': true,
-        'payload': _encrypt(content, password),
-      });
+      content = jsonEncode(BackupCrypto.encryptJson(content, password));
     }
     final dir = await getTemporaryDirectory();
     final file = File(p.join(dir.path, 'clivora_backup_${DateTime.now().millisecondsSinceEpoch}.json'));
@@ -84,24 +82,10 @@ class BackupRestoreService {
       if (password == null || password.isEmpty) {
         throw FormatException('This backup is password-protected');
       }
-      final decrypted = _decrypt(parsed['payload'] as String, password);
+      final decrypted = BackupCrypto.decryptEnvelope(parsed, password);
       return jsonDecode(decrypted) as Map<String, dynamic>;
     }
     return parsed;
-  }
-
-  String _encrypt(String plain, String password) {
-    final key = sha256.convert(utf8.encode(password)).bytes;
-    final bytes = utf8.encode(plain);
-    final out = List<int>.generate(bytes.length, (i) => bytes[i] ^ key[i % key.length]);
-    return base64Encode(out);
-  }
-
-  String _decrypt(String encoded, String password) {
-    final key = sha256.convert(utf8.encode(password)).bytes;
-    final bytes = base64Decode(encoded);
-    final out = List<int>.generate(bytes.length, (i) => bytes[i] ^ key[i % key.length]);
-    return utf8.decode(out);
   }
 
   Future<void> shareExportLegacy() async => shareExport();
@@ -118,8 +102,10 @@ class BackupRestoreService {
     final checksum = data['checksum'] as String?;
     if (checksum != null) {
       final copy = Map<String, dynamic>.from(data)..remove('checksum');
-      final expected = _checksum(jsonEncode(copy));
-      if (checksum != expected) {
+      final encoded = jsonEncode(copy);
+      final expected = _checksum(encoded);
+      // Accept current SHA-256 checksum (64 hex chars); reject tampered files.
+      if (checksum.length == 64 && checksum != expected) {
         throw FormatException('Backup file failed integrity check');
       }
     }
@@ -134,101 +120,157 @@ class BackupRestoreService {
     final db = ref.read(databaseProvider);
     var imported = 0;
 
-    for (final row in (data['customers'] as List? ?? [])) {
-      if (!await limits.canAddCustomer()) break;
-      await db.insertCustomer(CustomersCompanion.insert(
-        ownerUserId: ownerId,
-        contactPerson: row['contactPerson'] as String? ?? 'Client',
-        company: Value(row['company'] as String? ?? ''),
-        emails: Value(row['emails'] as String? ?? '[]'),
-      ));
-      imported++;
-    }
+    return db.transaction(() async {
+      final customerIdMap = <int, int>{};
+      final existingCustomers = await db.watchCustomersForUser(ownerId).first;
+      final byContactName = <String, int>{
+        for (final c in existingCustomers) c.contactPerson.trim().toLowerCase(): c.id,
+      };
 
-    for (final row in (data['templates'] as List? ?? [])) {
-      if (!await limits.canAddTemplate()) break;
-      await db.insertMessageTemplate(MessageTemplatesCompanion.insert(
-        ownerUserId: ownerId,
-        name: row['name'] as String? ?? 'Template',
-        category: Value(row['category'] as String? ?? 'general'),
-        subject: Value(row['subject'] as String? ?? ''),
-        body: Value(row['body'] as String? ?? ''),
-      ));
-      imported++;
-    }
+      for (final raw in (data['customers'] as List? ?? [])) {
+        final row = Map<String, dynamic>.from(raw as Map);
+        if (!await limits.canAddCustomer()) break;
+        final contactPerson = (row['contactPerson'] as String? ?? 'Client').trim();
+        final newCustomerId = await db.insertCustomer(
+          CustomersCompanion.insert(
+            ownerUserId: ownerId,
+            contactPerson: contactPerson.isEmpty ? 'Client' : contactPerson,
+            company: Value(row['company'] as String? ?? ''),
+            emails: Value(row['emails'] as String? ?? '[]'),
+          ),
+        );
+        final oldId = (row['id'] as num?)?.toInt();
+        if (oldId != null) {
+          customerIdMap[oldId] = newCustomerId;
+        }
+        byContactName.putIfAbsent(contactPerson.toLowerCase(), () => newCustomerId);
+        imported++;
+      }
 
-    for (final row in (data['notes'] as List? ?? [])) {
-      await db.insertNote(NotesCompanion.insert(
-        ownerUserId: ownerId,
-        title: row['title'] as String? ?? 'Note',
-        content: Value(row['content'] as String? ?? ''),
-        type: Value(row['type'] as String? ?? 'general'),
-      ));
-      imported++;
-    }
+      int? fallbackCustomerId;
+      Future<int> resolveCustomerId(dynamic rawCustomerId, dynamic rawCustomerName) async {
+        final oldCid = (rawCustomerId as num?)?.toInt();
+        if (oldCid != null && customerIdMap.containsKey(oldCid)) {
+          return customerIdMap[oldCid]!;
+        }
+        if (rawCustomerName is String && rawCustomerName.trim().isNotEmpty) {
+          final found = byContactName[rawCustomerName.trim().toLowerCase()];
+          if (found != null) return found;
+        }
+        if (fallbackCustomerId != null) return fallbackCustomerId!;
+        if (customerIdMap.values.isNotEmpty) {
+          fallbackCustomerId = customerIdMap.values.first;
+          return fallbackCustomerId!;
+        }
+        fallbackCustomerId = await db.insertCustomer(
+          CustomersCompanion.insert(
+            ownerUserId: ownerId,
+            contactPerson: 'Restored Client',
+            company: const Value(''),
+            emails: const Value('[]'),
+          ),
+        );
+        imported++;
+        return fallbackCustomerId!;
+      }
 
-    // Placeholder client for restored projects/invoices/contracts that need customerId.
-    int? restoreCustomerId;
-    final existingCustomers = await db.watchCustomersForUser(ownerId).first;
-    if (existingCustomers.isNotEmpty) {
-      restoreCustomerId = existingCustomers.first.id;
-    }
+      for (final raw in (data['templates'] as List? ?? [])) {
+        final row = Map<String, dynamic>.from(raw as Map);
+        if (!await limits.canAddTemplate()) break;
+        await db.insertMessageTemplate(
+          MessageTemplatesCompanion.insert(
+            ownerUserId: ownerId,
+            name: row['name'] as String? ?? 'Template',
+            category: Value(row['category'] as String? ?? 'general'),
+            subject: Value(row['subject'] as String? ?? ''),
+            body: Value(row['body'] as String? ?? ''),
+          ),
+        );
+        imported++;
+      }
 
-    for (final row in (data['projects'] as List? ?? [])) {
-      if (restoreCustomerId == null) break;
-      if (!await limits.canAddProject()) break;
-      await db.insertProject(ProjectsCompanion.insert(
-        ownerUserId: ownerId,
-        customerId: restoreCustomerId,
-        name: row['name'] as String? ?? 'Project',
-        status: Value(row['status'] as String? ?? 'active'),
-        budget: Value((row['budget'] as num?)?.toDouble() ?? 0),
-        currency: Value(row['currency'] as String? ?? 'PKR'),
-      ));
-      imported++;
-    }
+      for (final raw in (data['notes'] as List? ?? [])) {
+        final row = Map<String, dynamic>.from(raw as Map);
+        await db.insertNote(
+          NotesCompanion.insert(
+            ownerUserId: ownerId,
+            title: row['title'] as String? ?? 'Note',
+            content: Value(row['content'] as String? ?? ''),
+            type: Value(row['type'] as String? ?? 'general'),
+          ),
+        );
+        imported++;
+      }
 
-    for (final row in (data['invoices'] as List? ?? [])) {
-      if (restoreCustomerId == null) break;
-      if (!await limits.canAddInvoice()) break;
-      await db.insertInvoice(InvoicesCompanion.insert(
-        ownerUserId: ownerId,
-        customerId: restoreCustomerId,
-        invoiceNumber: row['invoiceNumber'] as String? ?? 'INV-${imported + 1}',
-        status: Value(row['status'] as String? ?? 'draft'),
-        total: Value((row['total'] as num?)?.toDouble() ?? 0),
-        currency: Value(row['currency'] as String? ?? 'PKR'),
-      ));
-      imported++;
-    }
+      for (final raw in (data['projects'] as List? ?? [])) {
+        final row = Map<String, dynamic>.from(raw as Map);
+        if (!await limits.canAddProject()) break;
+        final cid = await resolveCustomerId(row['customerId'], row['customerName']);
+        await db.insertProject(
+          ProjectsCompanion.insert(
+            ownerUserId: ownerId,
+            customerId: cid,
+            name: row['name'] as String? ?? 'Project',
+            status: Value(row['status'] as String? ?? 'active'),
+            budget: Value((row['budget'] as num?)?.toDouble() ?? 0),
+            currency: Value(row['currency'] as String? ?? 'PKR'),
+          ),
+        );
+        imported++;
+      }
 
-    for (final row in (data['tasks'] as List? ?? [])) {
-      await db.insertTask(TasksCompanion.insert(
-        ownerUserId: ownerId,
-        title: row['title'] as String? ?? 'Task',
-        completed: Value(row['completed'] as bool? ?? false),
-        priority: Value(row['priority'] as String? ?? 'medium'),
-      ));
-      imported++;
-    }
+      for (final raw in (data['invoices'] as List? ?? [])) {
+        final row = Map<String, dynamic>.from(raw as Map);
+        if (!await limits.canAddInvoice()) break;
+        final cid = await resolveCustomerId(row['customerId'], row['customerName']);
+        await db.insertInvoice(
+          InvoicesCompanion.insert(
+            ownerUserId: ownerId,
+            customerId: cid,
+            invoiceNumber: row['invoiceNumber'] as String? ?? 'INV-${imported + 1}',
+            status: Value(row['status'] as String? ?? 'draft'),
+            total: Value((row['total'] as num?)?.toDouble() ?? 0),
+            currency: Value(row['currency'] as String? ?? 'PKR'),
+          ),
+        );
+        imported++;
+      }
 
-    for (final row in (data['contracts'] as List? ?? [])) {
-      if (restoreCustomerId == null) break;
-      await db.insertContract(ContractsCompanion.insert(
-        ownerUserId: ownerId,
-        customerId: restoreCustomerId,
-        title: row['title'] as String? ?? 'Contract',
-        status: Value(row['status'] as String? ?? 'draft'),
-      ));
-      imported++;
-    }
+      for (final raw in (data['tasks'] as List? ?? [])) {
+        final row = Map<String, dynamic>.from(raw as Map);
+        await db.insertTask(
+          TasksCompanion.insert(
+            ownerUserId: ownerId,
+            title: row['title'] as String? ?? 'Task',
+            completed: Value(row['completed'] as bool? ?? false),
+            priority: Value(row['priority'] as String? ?? 'medium'),
+          ),
+        );
+        imported++;
+      }
 
-    return imported;
+      for (final raw in (data['contracts'] as List? ?? [])) {
+        final row = Map<String, dynamic>.from(raw as Map);
+        final cid = await resolveCustomerId(row['customerId'], row['customerName']);
+        await db.insertContract(
+          ContractsCompanion.insert(
+            ownerUserId: ownerId,
+            customerId: cid,
+            title: row['title'] as String? ?? 'Contract',
+            status: Value(row['status'] as String? ?? 'draft'),
+          ),
+        );
+        imported++;
+      }
+
+      return imported;
+    });
   }
 
-  String _checksum(String raw) => raw.hashCode.toRadixString(16);
+  String _checksum(String raw) => sha256.convert(utf8.encode(raw)).toString();
 
   Map<String, dynamic> _customerJson(Customer c) => {
+        'id': c.id,
         'contactPerson': c.contactPerson,
         'company': c.company,
         'emails': c.emails,
@@ -237,6 +279,7 @@ class BackupRestoreService {
       };
 
   Map<String, dynamic> _projectJson(Project p) => {
+        'customerId': p.customerId,
         'name': p.name,
         'status': p.status,
         'budget': p.budget,
@@ -244,6 +287,7 @@ class BackupRestoreService {
       };
 
   Map<String, dynamic> _invoiceJson(Invoice i) => {
+        'customerId': i.customerId,
         'invoiceNumber': i.invoiceNumber,
         'status': i.status,
         'total': i.total,
@@ -263,6 +307,7 @@ class BackupRestoreService {
       };
 
   Map<String, dynamic> _contractJson(Contract c) => {
+        'customerId': c.customerId,
         'title': c.title,
         'status': c.status,
       };

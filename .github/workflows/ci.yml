@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main, develop]
 
+permissions:
+  contents: read
+
 jobs:
   analyze:
     runs-on: ubuntu-latest
@@ -15,6 +18,13 @@ jobs:
         with:
           channel: 'stable'
           cache: true
+      - name: Security regression guard
+        run: |
+          if grep -rnE "kAdminEmails|kSuperAdminEmail|String\.fromEnvironment\(['\"]GEMINI_API_KEY|sb_secret_|sk_live_" lib/ test/; then
+            echo "Forbidden hardcoded secret or admin allowlist detected"
+            exit 1
+          fi
+          grep -q "ALLOWED_PRODUCT_IDS" supabase/functions/verify-play-purchase/index.ts
       - run: flutter pub get
       # Analyze the whole package, and treat infos as failures. Previously this
       # ran `analyze lib/ --no-fatal-infos`, which reported 97 issues and passed

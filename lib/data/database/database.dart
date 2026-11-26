@@ -67,6 +67,7 @@ class AppDatabase extends _$AppDatabase {
   MigrationStrategy get migration => MigrationStrategy(
         beforeOpen: (details) async {
           await repairAllDatabaseNulls();
+          await _ensurePerformanceIndexes();
           _databaseRepaired = true;
         },
         onCreate: (Migrator m) async {
@@ -1022,6 +1023,21 @@ class AppDatabase extends _$AppDatabase {
     return (delete(syncConflictEntries)
           ..where((t) => t.ownerUserId.equals(ownerUserId) | t.ownerUserId.isNull()))
         .go();
+  }
+
+  /// Idempotent performance indexes created at open time without altering schemaVersion.
+  Future<void> _ensurePerformanceIndexes() async {
+    const statements = [
+      'CREATE INDEX IF NOT EXISTS idx_invoices_owner_status ON invoices(owner_user_id, status)',
+      'CREATE INDEX IF NOT EXISTS idx_projects_owner ON projects(owner_user_id)',
+      'CREATE INDEX IF NOT EXISTS idx_tasks_owner_done ON tasks(owner_user_id, completed)',
+      'CREATE INDEX IF NOT EXISTS idx_customers_owner ON customers(owner_user_id)',
+      'CREATE INDEX IF NOT EXISTS idx_milestones_owner_proj ON project_milestones(owner_user_id, project_id)',
+      'CREATE INDEX IF NOT EXISTS idx_payments_owner_inv ON invoice_payments(owner_user_id, invoice_id)',
+    ];
+    for (final sql in statements) {
+      await customStatement(sql);
+    }
   }
 }
 

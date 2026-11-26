@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -38,6 +40,7 @@ class ClivoraApp extends ConsumerStatefulWidget {
 
 class _ClivoraAppState extends ConsumerState<ClivoraApp> with WidgetsBindingObserver {
   bool _wasPaused = false;
+  StreamSubscription<List<PurchaseDetails>>? _purchaseSub;
 
   @override
   void initState() {
@@ -48,6 +51,7 @@ class _ClivoraAppState extends ConsumerState<ClivoraApp> with WidgetsBindingObse
 
   @override
   void dispose() {
+    _purchaseSub?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -87,7 +91,8 @@ class _ClivoraAppState extends ConsumerState<ClivoraApp> with WidgetsBindingObse
 
   Future<void> _bootstrap() async {
     await ref.read(telemetryServiceProvider).initialize();
-    InAppPurchase.instance.purchaseStream.listen((purchases) {
+    await _purchaseSub?.cancel();
+    _purchaseSub = InAppPurchase.instance.purchaseStream.listen((purchases) {
       ref.read(billingServiceProvider).handlePurchaseUpdates(purchases);
     });
     await ref.read(localNotificationServiceProvider).initialize();
@@ -166,8 +171,7 @@ class _ClivoraAppState extends ConsumerState<ClivoraApp> with WidgetsBindingObse
       theme: ClivoraTheme.light(portal: portal),
       darkTheme: ClivoraTheme.dark(portal: portal),
       themeMode: themeMode,
-      locale: const Locale('en'),
-      supportedLocales: const [Locale('en')],
+      supportedLocales: AppLocalizations.supportedLocales,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       routerConfig: appRouter,
       builder: (context, child) {

@@ -1,5 +1,8 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:drift/drift.dart' show Value;
 
@@ -229,7 +232,7 @@ class ConnectMarketplaceService {
       final jobRows = await c
           .from('connect_jobs')
           .select(
-            'id,title,company_name,company_domain,company_email,source_url,description,category,tags,salary_min,salary_max,currency,location,job_type,seo_slug,posted_by,created_at',
+            'id,title,company_name,company_domain,source_url,description,category,tags,salary_min,salary_max,currency,location,job_type,seo_slug,posted_by,created_at',
           )
           .eq('is_public', true)
           .eq('status', 'published')
@@ -269,7 +272,6 @@ class ConnectMarketplaceService {
           'moderation_status': 'approved',
           'is_open': true,
           'company_name': cleanJobText(row['company_name']),
-          'company_email': row['company_email'],
           'company_domain': row['company_domain'],
           'source_url': sourceUrl,
           'is_external': isExternal,
@@ -319,68 +321,48 @@ class ConnectMarketplaceService {
     }
     final auth = await _requireAuthedClient();
     final c = auth.client;
-    final uid = auth.uid;
-
-    final inserted = await c.from('connect_proposals').insert({
-      'from_user_id': uid,
-      'job_id': jobId,
-      'amount': amount,
-      'currency': 'USD',
-      'timeline_days': timelineDays,
-      'message': message.trim(),
-      'status': 'pending',
-      'client_name': companyName,
-      'client_email': companyEmail,
-    }).select('id, review_token').single();
-
-    final proposalId = inserted['id'] as String?;
-    final reviewToken = inserted['review_token'] as String? ?? proposalId;
 
     try {
-      final jobData = await c
-          .from('connect_jobs')
-          .select('id, title, company_name, company_email, claimed_by, claim_token')
-          .eq('id', jobId)
-          .maybeSingle();
+      final rpcResult = await c.rpc(
+        'connect_submit_job_proposal',
+        params: {
+          'p_job_id': jobId,
+          'p_amount': amount,
+          'p_currency': 'USD',
+          'p_timeline_days': timelineDays,
+          'p_message': message.trim(),
+        },
+      );
 
-      final jobTitle = jobData?['title'] as String? ?? 'Remote Role';
-      final resolvedCompanyName = jobData?['company_name'] as String? ?? companyName ?? 'Hiring Team';
-      final targetEmail = (jobData?['company_email'] as String? ?? companyEmail)?.trim().toLowerCase();
-      final isUnclaimed = jobData != null && jobData['claimed_by'] == null;
-      final claimToken = jobData?['claim_token'] as String?;
+      final proposalId = rpcResult?.toString();
+      final accessToken = c.auth.currentSession?.accessToken;
 
-      if (targetEmail != null && targetEmail.isNotEmpty && targetEmail.contains('@')) {
-        final emailPayload = isUnclaimed
-            ? {
-                'to': targetEmail,
-                'subject': 'Your "$jobTitle" role is live on CLIVORA (Applicants awaiting review)',
-                'purpose': 'job_claim',
-                'companyName': resolvedCompanyName,
-                'jobTitle': jobTitle,
-                'claimUrl': claimToken != null
-                    ? 'https://clivora.io/connect/claim?token=$claimToken&job=$jobId'
-                    : 'https://clivora.io/connect/jobs/$jobId',
-              }
-            : {
-                'to': targetEmail,
-                'subject': 'New \$0-Fee Proposal for "$jobTitle"',
-                'purpose': 'proposal_received',
-                'companyName': resolvedCompanyName,
-                'freelancerName': 'CLIVORA Candidate',
-                'jobTitle': jobTitle,
-                'amount': amount,
-                'timelineDays': timelineDays,
-                'pitchMessage': message.trim(),
-                'reviewUrl': 'https://clivora.io/connect/review?token=$reviewToken',
-              };
-
-        await c.functions.invoke('send-clivora-email', body: emailPayload);
+      if (proposalId != null && proposalId.isNotEmpty && accessToken != null) {
+        try {
+          await http.post(
+            Uri.parse('https://clivora.io/api/connect/notify-client-proposal'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $accessToken',
+            },
+            body: jsonEncode({
+              'proposalId': proposalId,
+              'jobId': jobId,
+              'companyName': companyName,
+              'amount': amount,
+              'timelineDays': timelineDays,
+              'pitchMessage': message.trim(),
+            }),
+          );
+        } catch (err) {
+          debugPrint('[submitJobProposal] server notify note: $err');
+        }
       }
-    } catch (err) {
-      debugPrint('[submitJobProposal] email notification note: $err');
-    }
 
-    return proposalId;
+      return proposalId;
+    } catch (e) {
+      throw mapConnectRpcError(e);
+    }
   }
 
   Future<Map<String, dynamic>?> myListing() async {
@@ -678,13 +660,16 @@ class ConnectMarketplaceService {
     }
   }
 
+  static const String _safeProposalColumns =
+      'id,from_user_id,to_user_id,need_id,request_id,job_id,amount,currency,timeline_days,message,status,is_viewed,viewed_at,client_name,created_at,updated_at';
+
   Future<List<Map<String, dynamic>>> fetchMyProposals() async {
     final auth = await _requireAuthedClient();
     final uid = auth.uid;
     try {
       final res = await auth.client
           .from('connect_proposals')
-          .select()
+          .select(_safeProposalColumns)
           .eq('from_user_id', uid)
           .order('created_at', ascending: false);
       return (res as List).cast<Map<String, dynamic>>();
@@ -699,7 +684,7 @@ class ConnectMarketplaceService {
     try {
       final res = await auth.client
           .from('connect_proposals')
-          .select()
+          .select(_safeProposalColumns)
           .eq('to_user_id', uid)
           .order('created_at', ascending: false);
       return (res as List).cast<Map<String, dynamic>>();

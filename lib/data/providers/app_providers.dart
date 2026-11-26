@@ -379,7 +379,7 @@ class PlanLimitService {
     final user = ref.read(authStateProvider).valueOrNull;
     if (user == null) return false;
     if (isAdminUser(user)) return true;
-    if (user.email.toLowerCase().endsWith('@clivora.local')) return true;
+    if (isGuestUser(user)) return true;
     if (user.emailVerified) return true;
     final cloud = SupabaseAuthHelper.client.auth.currentUser;
     if (cloud?.emailConfirmedAt != null) return true;

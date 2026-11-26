@@ -22,6 +22,14 @@ void main() {
       expect(NotificationDeepLink.resolveRoute('team_invite'), '/team-invites');
       expect(NotificationDeepLink.resolveRoute('route:/quotes'), '/quotes');
     });
+
+    test('blocks scheme-relative routes and invalid numeric IDs', () {
+      expect(NotificationDeepLink.resolveRoute('route://evil.example/phish'), '/notifications');
+      expect(NotificationDeepLink.resolveRoute(r'route:/\evil'), '/notifications');
+      expect(NotificationDeepLink.resolveRoute('invoice:../99'), '/invoices');
+      expect(NotificationDeepLink.resolveRoute('task:abc'), '/tasks');
+      expect(NotificationDeepLink.resolveRoute('invoice:-5'), '/invoices');
+    });
   });
 
   group('NotificationPrefs kind mapping', () {
