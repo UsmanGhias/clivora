@@ -90,3 +90,54 @@ ConnectCreditException mapConnectRpcError(Object error) {
   }
   return ConnectCreditException('UNKNOWN', raw);
 }
+
+class ProposalFeeBreakdown {
+  const ProposalFeeBreakdown({
+    required this.grossMinor,
+    required this.clivoraNetMinor,
+    required this.upworkNetMinor,
+    required this.upworkSavedMinor,
+    required this.fiverrNetMinor,
+    required this.fiverrSavedMinor,
+  });
+
+  final int grossMinor;
+  final int clivoraNetMinor;
+  final int upworkNetMinor;
+  final int upworkSavedMinor;
+  final int fiverrNetMinor;
+  final int fiverrSavedMinor;
+
+  double get gross => grossMinor / 100.0;
+  double get clivoraNet => clivoraNetMinor / 100.0;
+  double get upworkNet => upworkNetMinor / 100.0;
+  double get upworkSaved => upworkSavedMinor / 100.0;
+  double get fiverrNet => fiverrNetMinor / 100.0;
+  double get fiverrSaved => fiverrSavedMinor / 100.0;
+}
+
+/// Computes exact integer minor-unit take-home savings on Clivora (0% fee) vs
+/// Upwork (10% fee) and Fiverr (20% fee).
+ProposalFeeBreakdown calculateProposalFeeBreakdown(double amount) {
+  if (!amount.isFinite || amount <= 0) {
+    return const ProposalFeeBreakdown(
+      grossMinor: 0,
+      clivoraNetMinor: 0,
+      upworkNetMinor: 0,
+      upworkSavedMinor: 0,
+      fiverrNetMinor: 0,
+      fiverrSavedMinor: 0,
+    );
+  }
+  final grossMinor = (amount * 100).round();
+  final upworkFeeMinor = (grossMinor * 10 / 100).round();
+  final fiverrFeeMinor = (grossMinor * 20 / 100).round();
+  return ProposalFeeBreakdown(
+    grossMinor: grossMinor,
+    clivoraNetMinor: grossMinor,
+    upworkNetMinor: grossMinor - upworkFeeMinor,
+    upworkSavedMinor: upworkFeeMinor,
+    fiverrNetMinor: grossMinor - fiverrFeeMinor,
+    fiverrSavedMinor: fiverrFeeMinor,
+  );
+}

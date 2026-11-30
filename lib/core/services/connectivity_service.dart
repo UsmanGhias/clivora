@@ -13,6 +13,33 @@ final isOnlineProvider = StreamProvider<bool>((ref) {
   return ref.watch(connectivityServiceProvider).onlineStream;
 });
 
+/// Tracks offline/online transitions cleanly, including cold-starts while offline.
+class ConnectivityTransitionTracker {
+  bool _wasOffline = false;
+  bool? _lastOnline;
+
+  void seedInitial(bool initialOnline) {
+    if (_lastOnline != null) return;
+    _lastOnline = initialOnline;
+    _wasOffline = !initialOnline;
+  }
+
+  /// Returns `true` when transitioning from offline to online, `false` when
+  /// transitioning to offline, or `null` when state is unchanged.
+  bool? record(bool online) {
+    if (_lastOnline == online) return null;
+    bool? emitted;
+    if (_wasOffline && online) {
+      emitted = true;
+    } else if (!online) {
+      emitted = false;
+    }
+    _wasOffline = !online;
+    _lastOnline = online;
+    return emitted;
+  }
+}
+
 /// Monitors network status and triggers sync when connection returns.
 class ConnectivityService {
   ConnectivityService(this.ref);
@@ -21,8 +48,7 @@ class ConnectivityService {
 
   final _connectivity = Connectivity();
   StreamSubscription<List<ConnectivityResult>>? _subscription;
-  bool _wasOffline = false;
-  bool? _lastOnline;
+  final _tracker = ConnectivityTransitionTracker();
 
   Stream<bool> get onlineStream async* {
     yield await isOnlineNow();
@@ -42,16 +68,15 @@ class ConnectivityService {
 
   void startListening(void Function(bool online) onChange) {
     _subscription?.cancel();
-    _subscription = _connectivity.onConnectivityChanged.listen((results) async {
+    unawaited(
+      isOnlineNow().then(_tracker.seedInitial).catchError((_) {}),
+    );
+    _subscription = _connectivity.onConnectivityChanged.listen((results) {
       final online = _isOnline(results);
-      if (_lastOnline == online) return;
-      if (_wasOffline && online) {
-        onChange(true);
-      } else if (!online) {
-        onChange(false);
+      final emitted = _tracker.record(online);
+      if (emitted != null) {
+        onChange(emitted);
       }
-      _wasOffline = !online;
-      _lastOnline = online;
     });
   }
 

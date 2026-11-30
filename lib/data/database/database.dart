@@ -943,6 +943,11 @@ class AppDatabase extends _$AppDatabase {
   Future<bool> updateSyncOutbox(SyncOutboxEntry entry) =>
       update(syncOutboxEntries).replace(entry);
 
+  Future<int> deleteOutboxEntriesByIds(List<int> ids) {
+    if (ids.isEmpty) return Future.value(0);
+    return (delete(syncOutboxEntries)..where((t) => t.id.isIn(ids))).go();
+  }
+
   Future<int> clearCompletedOutboxOlderThan(Duration age) {
     final cutoff = DateTime.now().subtract(age);
     return (delete(syncOutboxEntries)

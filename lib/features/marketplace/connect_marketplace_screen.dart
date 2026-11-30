@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/auth/auth_service.dart';
 import '../../core/auth/user_roles.dart';
 import '../../core/cloud/supabase_auth_helper.dart';
+import '../../core/services/marketplace/connect_credits.dart';
 import '../../core/services/marketplace/connect_marketplace_service.dart';
 import '../../data/providers/app_providers.dart';
 import '../../shared/widgets/clivora_scaffold.dart';
@@ -435,6 +436,7 @@ class _ConnectMarketplaceScreenState
           jobId: row['id'] as String,
           message: details.message,
           amount: details.amount,
+          timelineDays: details.timelineDays,
           companyName: companyName,
         );
         if (mounted) {
@@ -480,65 +482,132 @@ class _ConnectMarketplaceScreenState
     }
   }
 
-  Future<({String message, double amount})?> _askProposalDetails(String companyName) async {
+  Future<({String message, double amount, int timelineDays})?> _askProposalDetails(
+    String companyName,
+  ) async {
     final msgCtrl = TextEditingController();
     final amtCtrl = TextEditingController(text: '250');
-    return showDialog<({String message, double amount})>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Apply to $companyName (\$0 Fee)'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            TextField(
-              controller: amtCtrl,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(
-                labelText: 'Proposed Bid (USD)',
-                prefixText: '\$ ',
-                hintText: 'e.g. 250',
+    final daysCtrl = TextEditingController(text: '7');
+    try {
+      return await showDialog<({String message, double amount, int timelineDays})>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            final parsedAmt = double.tryParse(amtCtrl.text.trim()) ?? 0;
+            final breakdown = calculateProposalFeeBreakdown(parsedAmt);
+            return AlertDialog(
+              title: Text('Apply to $companyName (\$0 Fee)'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          flex: 3,
+                          child: TextField(
+                            controller: amtCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            onChanged: (_) => setDialogState(() {}),
+                            decoration: const InputDecoration(
+                              labelText: 'Proposed Bid (USD)',
+                              prefixText: '\$ ',
+                              hintText: 'e.g. 250',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          flex: 2,
+                          child: TextField(
+                            controller: daysCtrl,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(
+                              labelText: 'Days',
+                              hintText: '7',
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (breakdown.grossMinor > 0) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: Theme.of(ctx).colorScheme.primaryContainer.withValues(alpha: 0.4),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: Theme.of(ctx).colorScheme.primary.withValues(alpha: 0.3),
+                          ),
+                        ),
+                        child: Text(
+                          '0% Fee Take-Home: \$${breakdown.clivoraNet.toStringAsFixed(0)} '
+                          '(save \$${breakdown.upworkSaved.toStringAsFixed(0)} vs Upwork, '
+                          '\$${breakdown.fiverrSaved.toStringAsFixed(0)} vs Fiverr)',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: Theme.of(ctx).colorScheme.primary,
+                          ),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: msgCtrl,
+                      maxLines: 4,
+                      decoration: const InputDecoration(
+                        labelText: 'Cover Note & Experience',
+                        hintText: 'Pitch your experience and portfolio links...',
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: msgCtrl,
-              maxLines: 4,
-              decoration: const InputDecoration(
-                labelText: 'Cover Note & Experience',
-                hintText: 'Pitch your experience and portfolio links...',
-              ),
-            ),
-          ],
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Cancel'),
+                ),
+                FilledButton(
+                  onPressed: () {
+                    final amt = double.tryParse(amtCtrl.text.trim()) ?? 0;
+                    final days = int.tryParse(daysCtrl.text.trim()) ?? 7;
+                    final msg = msgCtrl.text.trim();
+                    if (amt <= 0) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Please enter a bid amount greater than \$0.')),
+                      );
+                      return;
+                    }
+                    if (msg.isEmpty) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Please enter a cover pitch.')),
+                      );
+                      return;
+                    }
+                    Navigator.pop(
+                      ctx,
+                      (message: msg, amount: amt, timelineDays: days > 0 ? days : 7),
+                    );
+                  },
+                  child: const Text('Submit Proposal'),
+                ),
+              ],
+            );
+          },
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              final amt = double.tryParse(amtCtrl.text.trim()) ?? 0;
-              final msg = msgCtrl.text.trim();
-              if (amt <= 0) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Please enter a bid amount greater than \$0.')),
-                );
-                return;
-              }
-              if (msg.isEmpty) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Please enter a cover pitch.')),
-                );
-                return;
-              }
-              Navigator.pop(ctx, (message: msg, amount: amt));
-            },
-            child: const Text('Submit Proposal'),
-          ),
-        ],
-      ),
-    );
+      );
+    } finally {
+      Future<void>.delayed(const Duration(milliseconds: 300), () {
+        msgCtrl.dispose();
+        amtCtrl.dispose();
+        daysCtrl.dispose();
+      });
+    }
   }
 
   Future<String?> _askMessage(String hint) async {

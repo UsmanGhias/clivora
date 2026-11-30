@@ -45,6 +45,7 @@ class SyncOutboxService {
 
   bool _migrating = false;
   bool _processing = false;
+  bool _recheckRequested = false;
 
   AppDatabase get _db => ref.read(databaseProvider);
 
@@ -342,9 +343,98 @@ class SyncOutboxService {
     await clearEntityConflict(entityType: entityType, localId: localId);
   }
 
+  /// Coalesces duplicate pending/retrying upserts for the same entity and
+  /// supersedes pending/retrying upserts when a delete tombstone is queued.
+  static Future<int> coalesceOutboxForEnqueue(
+    AppDatabase db,
+    SyncOutboxItem item, {
+    int? ownerUserId,
+  }) async {
+    final target = _outboxEntityTarget(item);
+    if (target == null) return 0;
+
+    final active = await db.listActiveOutbox(ownerUserId: ownerUserId);
+    final supersedeIds = <int>[];
+
+    for (final row in active) {
+      if (row.status != 'pending' && row.status != 'retrying') continue;
+      final existingItem = SyncOutboxItem.fromRow(row);
+      final existingTarget = _outboxEntityTarget(existingItem);
+      if (existingTarget == null || existingTarget.id != target.id) continue;
+
+      if (target.isDelete) {
+        if (target.supersededKinds.contains(row.kind)) {
+          supersedeIds.add(row.id);
+        }
+      } else if (row.kind == item.kind && !existingItem.isTombstone) {
+        supersedeIds.add(row.id);
+      }
+    }
+
+    if (supersedeIds.isEmpty) return 0;
+    return db.deleteOutboxEntriesByIds(supersedeIds);
+  }
+
+  static ({String id, bool isDelete, Set<String> supersededKinds})? _outboxEntityTarget(
+    SyncOutboxItem item,
+  ) {
+    final localId = (item.payload['localId'] as num?)?.toInt();
+    final invoiceId = (item.payload['invoiceId'] as num?)?.toInt();
+    final projectId = (item.payload['projectId'] as num?)?.toInt();
+
+    switch (item.kind) {
+      case 'crm_customer':
+        if (localId == null) return null;
+        return (id: 'customer:$localId', isDelete: false, supersededKinds: const {});
+      case 'crm_customer_delete':
+        if (localId == null) return null;
+        return (
+          id: 'customer:$localId',
+          isDelete: true,
+          supersededKinds: const {'crm_customer', 'crm_customer_delete'},
+        );
+      case 'crm_project':
+        if (localId == null) return null;
+        return (id: 'project:$localId', isDelete: false, supersededKinds: const {});
+      case 'crm_project_delete':
+        if (localId == null) return null;
+        return (
+          id: 'project:$localId',
+          isDelete: true,
+          supersededKinds: const {'crm_project', 'crm_project_delete'},
+        );
+      case 'crm_invoice':
+        if (localId == null) return null;
+        return (id: 'invoice:$localId', isDelete: false, supersededKinds: const {});
+      case 'crm_invoice_delete':
+        if (localId == null) return null;
+        return (
+          id: 'invoice:$localId',
+          isDelete: true,
+          supersededKinds: const {'crm_invoice', 'crm_invoice_delete'},
+        );
+      case 'invoice_sync':
+        if (invoiceId == null) return null;
+        return (id: 'invoice_sync:$invoiceId', isDelete: item.isTombstone, supersededKinds: const {'invoice_sync'});
+      case 'project_share':
+        if (projectId == null) return null;
+        return (id: 'project_share:$projectId', isDelete: item.isTombstone, supersededKinds: const {'project_share'});
+      case 'workspace_task':
+        if (localId == null) return null;
+        return (
+          id: 'workspace_task:$localId',
+          isDelete: item.isTombstone,
+          supersededKinds: const {'workspace_task'},
+        );
+      default:
+        return null;
+    }
+  }
+
   Future<void> enqueue(SyncOutboxItem item) async {
     await ensureMigrated();
     final ownerId = item.ownerUserId ?? _localOwnerId;
+    await coalesceOutboxForEnqueue(_db, item, ownerUserId: ownerId);
     await _db.insertSyncOutbox(
       SyncOutboxEntriesCompanion.insert(
         ownerUserId: Value(ownerId),
@@ -358,7 +448,7 @@ class SyncOutboxService {
         isTombstone: Value(item.isTombstone),
       ),
     );
-    _updateBanner();
+    await _updateBanner();
     if (SupabaseAuthHelper.currentUid != null &&
         await ref.read(connectivityServiceProvider).isOnlineNow()) {
       await processQueue();
@@ -411,52 +501,98 @@ class SyncOutboxService {
 
   Future<void> processQueue() async {
     if (SupabaseAuthHelper.currentUid == null) return;
-    if (_processing) return;
+    if (_processing) {
+      _recheckRequested = true;
+      return;
+    }
     _processing = true;
     try {
       await ensureMigrated();
       await reapStrandedProcessingRows();
-      final due = await _db.listDueOutbox(ownerUserId: _localOwnerId);
-      if (due.isEmpty) {
-        await _updateBanner();
-        return;
-      }
+      do {
+        _recheckRequested = false;
+        final due = await _db.listDueOutbox(ownerUserId: _localOwnerId);
+        if (due.isEmpty) {
+          await _updateBanner();
+          continue;
+        }
 
-      for (final row in due) {
-        final processing = row.copyWith(
-          status: 'processing',
-          updatedAt: DateTime.now(),
-        );
-        await _db.updateSyncOutbox(processing);
+        var abortedForNetwork = false;
+        for (final row in due) {
+          final processing = row.copyWith(
+            status: 'processing',
+            updatedAt: DateTime.now(),
+          );
+          await _db.updateSyncOutbox(processing);
 
-        try {
-          final item = SyncOutboxItem.fromRow(row);
-          final result = await _execute(item);
-          if (result == _ExecResult.success) {
-            await _db.updateSyncOutbox(
-              processing.copyWith(
-                status: 'completed',
-                updatedAt: DateTime.now(),
-                completedAt: Value(DateTime.now()),
-                lastError: const Value(null),
-              ),
-            );
-          } else if (result == _ExecResult.permanentFailure) {
-            await _db.updateSyncOutbox(
-              processing.copyWith(
-                status: 'permanently_failed',
-                updatedAt: DateTime.now(),
-                lastError: const Value('Unknown or unsupported operation'),
-              ),
-            );
-          } else {
+          try {
+            final item = SyncOutboxItem.fromRow(row);
+            final result = await _execute(item);
+            if (result == _ExecResult.success) {
+              await _db.updateSyncOutbox(
+                processing.copyWith(
+                  status: 'completed',
+                  updatedAt: DateTime.now(),
+                  completedAt: Value(DateTime.now()),
+                  lastError: const Value(null),
+                ),
+              );
+            } else if (result == _ExecResult.permanentFailure) {
+              await _db.updateSyncOutbox(
+                processing.copyWith(
+                  status: 'permanently_failed',
+                  updatedAt: DateTime.now(),
+                  lastError: const Value('Unknown or unsupported operation'),
+                ),
+              );
+            } else {
+              if (row.retries >= _maxRetries) {
+                await _db.updateSyncOutbox(
+                  processing.copyWith(
+                    status: 'permanently_failed',
+                    retries: row.retries,
+                    updatedAt: DateTime.now(),
+                    lastError: const Value('Max retries exceeded'),
+                  ),
+                );
+              } else {
+                final retries = row.retries + 1;
+                final delay = _backoff(retries);
+                await _db.updateSyncOutbox(
+                  processing.copyWith(
+                    status: 'retrying',
+                    retries: retries,
+                    nextAttemptAt: Value(DateTime.now().add(delay)),
+                    updatedAt: DateTime.now(),
+                    lastError: const Value('Transient failure - will retry'),
+                  ),
+                );
+              }
+            }
+          } catch (e) {
+            debugPrint('Sync outbox item failed: $e');
+            if (_isNetworkDropout(e)) {
+              // Network transport failure: do NOT burn user retry budget.
+              await _db.updateSyncOutbox(
+                processing.copyWith(
+                  status: 'retrying',
+                  nextAttemptAt: Value(DateTime.now().add(const Duration(seconds: 45))),
+                  updatedAt: DateTime.now(),
+                  lastError: Value('Waiting for network connectivity: $e'),
+                ),
+              );
+              abortedForNetwork = true;
+              // Cease further drain attempts while offline to conserve battery
+              break;
+            }
+
             if (row.retries >= _maxRetries) {
               await _db.updateSyncOutbox(
                 processing.copyWith(
                   status: 'permanently_failed',
                   retries: row.retries,
                   updatedAt: DateTime.now(),
-                  lastError: const Value('Max retries exceeded'),
+                  lastError: Value(e.toString()),
                 ),
               );
             } else {
@@ -468,55 +604,22 @@ class SyncOutboxService {
                   retries: retries,
                   nextAttemptAt: Value(DateTime.now().add(delay)),
                   updatedAt: DateTime.now(),
-                  lastError: const Value('Transient failure - will retry'),
+                  lastError: Value(e.toString()),
                 ),
               );
             }
           }
-        } catch (e) {
-          debugPrint('Sync outbox item failed: $e');
-          if (_isNetworkDropout(e)) {
-            // Network transport failure: do NOT burn user retry budget.
-            await _db.updateSyncOutbox(
-              processing.copyWith(
-                status: 'retrying',
-                nextAttemptAt: Value(DateTime.now().add(const Duration(seconds: 45))),
-                updatedAt: DateTime.now(),
-                lastError: Value('Waiting for network connectivity: $e'),
-              ),
-            );
-            // Cease further drain attempts while offline to conserve battery
-            break;
-          }
-
-          if (row.retries >= _maxRetries) {
-            await _db.updateSyncOutbox(
-              processing.copyWith(
-                status: 'permanently_failed',
-                retries: row.retries,
-                updatedAt: DateTime.now(),
-                lastError: Value(e.toString()),
-              ),
-            );
-          } else {
-            final retries = row.retries + 1;
-            final delay = _backoff(retries);
-            await _db.updateSyncOutbox(
-              processing.copyWith(
-                status: 'retrying',
-                retries: retries,
-                nextAttemptAt: Value(DateTime.now().add(delay)),
-                updatedAt: DateTime.now(),
-                lastError: Value(e.toString()),
-              ),
-            );
-          }
         }
-      }
 
-      await _db.clearCompletedOutboxOlderThan(const Duration(days: 7));
-      await _updateBanner();
+        await _db.clearCompletedOutboxOlderThan(const Duration(days: 7));
+        await _updateBanner();
+        if (abortedForNetwork) {
+          _recheckRequested = false;
+          break;
+        }
+      } while (_recheckRequested);
     } finally {
+      _recheckRequested = false;
       _processing = false;
     }
   }

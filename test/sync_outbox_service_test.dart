@@ -5,6 +5,8 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:clivora/core/services/connectivity_service.dart';
+import 'package:clivora/core/services/sync_outbox_service.dart';
 import 'package:clivora/data/database/database.dart';
 
 void main() {
@@ -94,5 +96,92 @@ void main() {
     expect(await db.listSyncConflicts(), hasLength(1));
     await db.deleteSyncConflict(entityType: 'project', localId: 9);
     expect(await db.listSyncConflicts(), isEmpty);
+  });
+
+  test('coalesceOutboxForEnqueue deduplicates pending/retrying upserts for same entity', () async {
+    await db.insertSyncOutbox(
+      SyncOutboxEntriesCompanion.insert(
+        operationId: 'proj-edit-1',
+        kind: 'crm_project',
+        payloadJson: const Value('{"localId":7}'),
+        status: const Value('pending'),
+      ),
+    );
+    await db.insertSyncOutbox(
+      SyncOutboxEntriesCompanion.insert(
+        operationId: 'proj-edit-other',
+        kind: 'crm_project',
+        payloadJson: const Value('{"localId":8}'),
+        status: const Value('pending'),
+      ),
+    );
+    await db.insertSyncOutbox(
+      SyncOutboxEntriesCompanion.insert(
+        operationId: 'proj-in-flight',
+        kind: 'crm_project',
+        payloadJson: const Value('{"localId":7}'),
+        status: const Value('processing'),
+      ),
+    );
+
+    final nextItem = SyncOutboxItem(
+      kind: 'crm_project',
+      payload: {'localId': 7},
+    );
+    final removed = await SyncOutboxService.coalesceOutboxForEnqueue(db, nextItem);
+    expect(removed, 1);
+
+    final remaining = await db.listActiveOutbox();
+    expect(remaining.map((e) => e.operationId), containsAll(['proj-edit-other', 'proj-in-flight']));
+    expect(remaining.any((e) => e.operationId == 'proj-edit-1'), isFalse);
+  });
+
+  test('coalesceOutboxForEnqueue supersedes pending upserts when delete tombstone queued', () async {
+    await db.insertSyncOutbox(
+      SyncOutboxEntriesCompanion.insert(
+        operationId: 'cust-upsert-1',
+        kind: 'crm_customer',
+        payloadJson: const Value('{"localId":12}'),
+        status: const Value('pending'),
+      ),
+    );
+    await db.insertSyncOutbox(
+      SyncOutboxEntriesCompanion.insert(
+        operationId: 'cust-upsert-retry',
+        kind: 'crm_customer',
+        payloadJson: const Value('{"localId":12}'),
+        status: const Value('retrying'),
+      ),
+    );
+    await db.insertSyncOutbox(
+      SyncOutboxEntriesCompanion.insert(
+        operationId: 'cust-other',
+        kind: 'crm_customer',
+        payloadJson: const Value('{"localId":13}'),
+        status: const Value('pending'),
+      ),
+    );
+
+    final tombstone = SyncOutboxItem(
+      kind: 'crm_customer_delete',
+      payload: {'localId': 12},
+      isTombstone: true,
+    );
+    final removed = await SyncOutboxService.coalesceOutboxForEnqueue(db, tombstone);
+    expect(removed, 2);
+
+    final remaining = await db.listActiveOutbox();
+    expect(remaining, hasLength(1));
+    expect(remaining.single.operationId, 'cust-other');
+  });
+
+  test('ConnectivityTransitionTracker emits reconnect even when cold-started offline', () {
+    final tracker = ConnectivityTransitionTracker();
+    tracker.seedInitial(false);
+    expect(tracker.record(false), isNull);
+    expect(tracker.record(true), isTrue);
+    expect(tracker.record(true), isNull);
+    expect(tracker.record(false), isFalse);
+    expect(tracker.record(true), isTrue);
   });
 }
