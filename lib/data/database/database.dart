@@ -925,7 +925,10 @@ class AppDatabase extends _$AppDatabase {
     return q.get();
   }
 
-  Future<List<SyncOutboxEntry>> listDueOutbox({int? ownerUserId}) async {
+  Future<List<SyncOutboxEntry>> listDueOutbox({
+    int? ownerUserId,
+    bool ignoreBackoff = false,
+  }) async {
     final now = DateTime.now();
     final rows = await listActiveOutbox(ownerUserId: ownerUserId);
     return rows
@@ -936,8 +939,28 @@ class AppDatabase extends _$AppDatabase {
               (r.status == 'processing' &&
                   r.updatedAt.isBefore(now.subtract(const Duration(minutes: 5)))),
         )
-        .where((r) => r.nextAttemptAt == null || !r.nextAttemptAt!.isAfter(now))
+        .where(
+          (r) =>
+              ignoreBackoff ||
+              r.nextAttemptAt == null ||
+              !r.nextAttemptAt!.isAfter(now),
+        )
         .toList();
+  }
+
+  Future<DateTime?> nextOutboxRetryAt({int? ownerUserId}) async {
+    final now = DateTime.now();
+    final rows = await listActiveOutbox(ownerUserId: ownerUserId);
+    DateTime? earliest;
+    for (final r in rows) {
+      if (r.status != 'retrying') continue;
+      final next = r.nextAttemptAt;
+      if (next == null || !next.isAfter(now)) continue;
+      if (earliest == null || next.isBefore(earliest)) {
+        earliest = next;
+      }
+    }
+    return earliest;
   }
 
   Future<bool> updateSyncOutbox(SyncOutboxEntry entry) =>

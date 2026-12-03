@@ -1,4 +1,4 @@
-import 'dart:async' show TimeoutException;
+import 'dart:async' show TimeoutException, Timer;
 import 'dart:convert';
 import 'dart:io' show HttpException, HandshakeException, SocketException;
 import 'dart:math';
@@ -29,7 +29,9 @@ import 'connectivity_service.dart';
 import 'tracking_service.dart';
 
 final syncOutboxServiceProvider = Provider<SyncOutboxService>((ref) {
-  return SyncOutboxService(ref);
+  final service = SyncOutboxService(ref);
+  ref.onDispose(service.dispose);
+  return service;
 });
 
 /// Offline-first queue for cloud operations with Drift durability, retries, and conflicts.
@@ -46,6 +48,12 @@ class SyncOutboxService {
   bool _migrating = false;
   bool _processing = false;
   bool _recheckRequested = false;
+  Timer? _retryWakeupTimer;
+
+  void dispose() {
+    _retryWakeupTimer?.cancel();
+    _retryWakeupTimer = null;
+  }
 
   AppDatabase get _db => ref.read(databaseProvider);
 
@@ -499,25 +507,33 @@ class SyncOutboxService {
     }
   }
 
-  Future<void> processQueue() async {
+  Future<void> processQueue({bool ignoreBackoff = false}) async {
     if (SupabaseAuthHelper.currentUid == null) return;
     if (_processing) {
       _recheckRequested = true;
       return;
     }
     _processing = true;
+    _retryWakeupTimer?.cancel();
+    _retryWakeupTimer = null;
     try {
       await ensureMigrated();
       await reapStrandedProcessingRows();
+      var abortedForNetwork = false;
+      var allowIgnoreBackoff = ignoreBackoff;
       do {
         _recheckRequested = false;
-        final due = await _db.listDueOutbox(ownerUserId: _localOwnerId);
+        final due = await _db.listDueOutbox(
+          ownerUserId: _localOwnerId,
+          ignoreBackoff: allowIgnoreBackoff,
+        );
+        allowIgnoreBackoff = false;
         if (due.isEmpty) {
           await _updateBanner();
           continue;
         }
 
-        var abortedForNetwork = false;
+        abortedForNetwork = false;
         for (final row in due) {
           final processing = row.copyWith(
             status: 'processing',
@@ -618,6 +634,21 @@ class SyncOutboxService {
           break;
         }
       } while (_recheckRequested);
+
+      if (!abortedForNetwork) {
+        final nextRetryAt = await _db.nextOutboxRetryAt(ownerUserId: _localOwnerId);
+        if (nextRetryAt != null) {
+          final rawDelay = nextRetryAt.difference(DateTime.now());
+          final delay = rawDelay < const Duration(seconds: 1)
+              ? const Duration(seconds: 1)
+              : (rawDelay > const Duration(minutes: 5)
+                  ? const Duration(minutes: 5)
+                  : rawDelay);
+          _retryWakeupTimer = Timer(delay, () {
+            processQueue();
+          });
+        }
+      }
     } finally {
       _recheckRequested = false;
       _processing = false;
@@ -968,6 +999,8 @@ class SyncOutboxService {
 
   /// Clear this user's queue on logout / account switch (keeps other users' rows).
   Future<void> clearForCurrentUser() async {
+    _retryWakeupTimer?.cancel();
+    _retryWakeupTimer = null;
     await ensureMigrated();
     final id = _localOwnerId;
     if (id != null) {

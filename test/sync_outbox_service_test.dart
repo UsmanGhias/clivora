@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:clivora/core/cloud/cloud_crm_repository.dart';
 import 'package:clivora/core/services/connectivity_service.dart';
 import 'package:clivora/core/services/sync_outbox_service.dart';
 import 'package:clivora/data/database/database.dart';
@@ -183,5 +184,64 @@ void main() {
     expect(tracker.record(true), isNull);
     expect(tracker.record(false), isFalse);
     expect(tracker.record(true), isTrue);
+  });
+
+  test('listDueOutbox respects backoff by default and drains immediately when ignoreBackoff is true', () async {
+    final futureRetry = DateTime.now().add(const Duration(seconds: 45));
+    await db.insertSyncOutbox(
+      SyncOutboxEntriesCompanion.insert(
+        operationId: 'retry-wait-1',
+        kind: 'crm_invoice',
+        payloadJson: const Value('{"localId":99}'),
+        status: const Value('retrying'),
+        nextAttemptAt: Value(futureRetry),
+      ),
+    );
+
+    final normalDue = await db.listDueOutbox();
+    expect(normalDue, isEmpty);
+
+    final reconnectDue = await db.listDueOutbox(ignoreBackoff: true);
+    expect(reconnectDue, hasLength(1));
+    expect(reconnectDue.single.operationId, 'retry-wait-1');
+
+    final nextAt = await db.nextOutboxRetryAt();
+    expect(nextAt, isNotNull);
+    expect(nextAt!.isAfter(DateTime.now()), isTrue);
+  });
+
+  test('CloudCrmRepository pull/push timestamp guards prevent stale local overwrites', () {
+    final older = DateTime.utc(2026, 12, 1, 10, 0);
+    final newer = DateTime.utc(2026, 12, 1, 12, 0);
+
+    // Web/cloud edit is newer: pull should apply cloud, push should NOT overwrite cloud.
+    expect(
+      CloudCrmRepository.shouldPullCloudRow(localUpdated: older, cloudUpdated: newer),
+      isTrue,
+    );
+    expect(
+      CloudCrmRepository.shouldPushLocalRow(localUpdated: older, cloudUpdated: newer),
+      isFalse,
+    );
+
+    // Equal timestamps after pull: neither pull nor push is needed.
+    expect(
+      CloudCrmRepository.shouldPullCloudRow(localUpdated: newer, cloudUpdated: newer),
+      isFalse,
+    );
+    expect(
+      CloudCrmRepository.shouldPushLocalRow(localUpdated: newer, cloudUpdated: newer),
+      isFalse,
+    );
+
+    // Offline mobile edit is newer, or cloud row does not exist yet: push should run.
+    expect(
+      CloudCrmRepository.shouldPushLocalRow(localUpdated: newer, cloudUpdated: older),
+      isTrue,
+    );
+    expect(
+      CloudCrmRepository.shouldPushLocalRow(localUpdated: older, cloudUpdated: null),
+      isTrue,
+    );
   });
 }

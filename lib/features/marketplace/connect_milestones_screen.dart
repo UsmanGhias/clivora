@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/cloud/supabase_auth_helper.dart';
+import '../../core/services/marketplace/connect_credits.dart';
 import '../../core/services/marketplace/connect_marketplace_service.dart';
 import '../../core/theme/clivora_colors.dart';
 import '../../core/utils/currency_formatter.dart';
@@ -470,7 +471,7 @@ class _ConnectMilestonesScreenState
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      '14-Day Auto-Release Protection: Work submitted for review.',
+                      formatAutoReleaseCountdown(row['submitted_at']?.toString()),
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w600,

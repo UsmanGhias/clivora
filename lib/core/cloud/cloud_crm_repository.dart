@@ -18,13 +18,30 @@ final cloudCrmRepositoryProvider = Provider<CloudCrmRepository>((ref) {
   return CloudCrmRepository(ref);
 });
 
-/// Syncs local SQLite CRM rows ↔ Supabase `crm_*` tables (source of truth for web).
+/// Syncs local SQLite CRM rows <-> Supabase `crm_*` tables (source of truth for web).
 class CloudCrmRepository {
   CloudCrmRepository(this.ref);
 
   final Ref ref;
 
   SupabaseClient get _db => SupabaseAuthHelper.client;
+
+  /// Returns true when the cloud row has a strictly newer timestamp than local.
+  static bool shouldPullCloudRow({
+    required DateTime localUpdated,
+    required DateTime cloudUpdated,
+  }) {
+    return cloudUpdated.toUtc().isAfter(localUpdated.toUtc());
+  }
+
+  /// Returns true when the local row is missing in cloud or strictly newer than cloud.
+  static bool shouldPushLocalRow({
+    required DateTime localUpdated,
+    DateTime? cloudUpdated,
+  }) {
+    if (cloudUpdated == null) return true;
+    return localUpdated.toUtc().isAfter(cloudUpdated.toUtc());
+  }
 
   Future<void> pushCustomer({required int ownerUserId, required int localId}) async {
     final uid = SupabaseAuthHelper.currentUid;
@@ -179,7 +196,8 @@ class CloudCrmRepository {
     );
   }
 
-  /// Push all local CRM rows, then pull cloud rows newer/missing locally.
+  /// Pull newer/missing cloud rows first so stale mobile state never clobbers web edits,
+  /// then push only local rows that are new or strictly newer than cloud.
   Future<void> syncAllForSignedInUser() async {
     final uid = SupabaseAuthHelper.currentUid;
     final user = ref.read(authStateProvider).valueOrNull;
@@ -190,35 +208,53 @@ class CloudCrmRepository {
     final ownerId = user.id;
 
     try {
+      final cloudCustomers = await pullCustomers(ownerUserId: ownerId);
       final customers = await (db.select(db.customers)
             ..where((t) => t.ownerUserId.equals(ownerId)))
           .get();
       for (final c in customers) {
-        await pushCustomer(ownerUserId: ownerId, localId: c.id);
+        if (shouldPushLocalRow(
+          localUpdated: c.updatedAt,
+          cloudUpdated: cloudCustomers[c.id],
+        )) {
+          await pushCustomer(ownerUserId: ownerId, localId: c.id);
+        }
       }
+
+      final cloudProjects = await pullProjects(ownerUserId: ownerId);
       final projects = await (db.select(db.projects)
             ..where((t) => t.ownerUserId.equals(ownerId)))
           .get();
       for (final p in projects) {
-        await pushProject(ownerUserId: ownerId, localId: p.id);
+        if (shouldPushLocalRow(
+          localUpdated: p.updatedAt,
+          cloudUpdated: cloudProjects[p.id],
+        )) {
+          await pushProject(ownerUserId: ownerId, localId: p.id);
+        }
       }
+
+      final cloudInvoices = await pullInvoices(ownerUserId: ownerId);
       final invoices = await (db.select(db.invoices)
             ..where((t) => t.ownerUserId.equals(ownerId)))
           .get();
       for (final i in invoices) {
-        await pushInvoice(ownerUserId: ownerId, localId: i.id);
+        if (shouldPushLocalRow(
+          localUpdated: i.updatedAt,
+          cloudUpdated: cloudInvoices[i.id],
+        )) {
+          await pushInvoice(ownerUserId: ownerId, localId: i.id);
+        }
       }
-      await pullCustomers(ownerUserId: ownerId);
-      await pullProjects(ownerUserId: ownerId);
-      await pullInvoices(ownerUserId: ownerId);
     } catch (e) {
       debugPrint('Cloud CRM syncAll failed: $e');
     }
   }
 
-  Future<void> pullCustomers({required int ownerUserId}) async {
+  Future<Map<int, DateTime>> pullCustomers({required int ownerUserId}) async {
+    final cloudTimes = <int, DateTime>{};
     final uid = SupabaseAuthHelper.currentUid;
-    if (uid == null) return;
+    if (uid == null) return cloudTimes;
     final db = ref.read(databaseProvider);
     final rows = await _db.from('crm_customers').select().eq('owner_uid', uid);
     for (final raw in rows as List) {
@@ -231,6 +267,7 @@ class CloudCrmRepository {
       final tags = encodeStringList(_asStringList(map['tags']));
 
       if (localId != null && localId > 0) {
+        cloudTimes[localId] = cloudUpdated;
         final existing = await db.getCustomerForUser(ownerUserId, localId);
         if (existing != null) {
           final cloudPerson = map['contact_person'] as String? ?? '';
@@ -239,7 +276,10 @@ class CloudCrmRepository {
               cloudCompany != existing.company ||
               emails != existing.emails ||
               phones != existing.phones;
-          if (cloudUpdated.isAfter(existing.updatedAt)) {
+          if (shouldPullCloudRow(
+            localUpdated: existing.updatedAt,
+            cloudUpdated: cloudUpdated,
+          )) {
             await db.updateCustomer(
               existing.copyWith(
                 contactPerson: map['contact_person'] as String? ?? existing.contactPerson,
@@ -299,8 +339,10 @@ class CloudCrmRepository {
           notes: Value(map['notes'] as String? ?? ''),
           tags: Value(tags),
           status: Value(map['status'] as String? ?? 'active'),
+          updatedAt: Value(cloudUpdated),
         ),
       );
+      cloudTimes[newId] = cloudUpdated;
       final cloudId = map['id'] as String?;
       if (cloudId != null) {
         try {
@@ -310,11 +352,13 @@ class CloudCrmRepository {
         }
       }
     }
+    return cloudTimes;
   }
 
-  Future<void> pullProjects({required int ownerUserId}) async {
+  Future<Map<int, DateTime>> pullProjects({required int ownerUserId}) async {
+    final cloudTimes = <int, DateTime>{};
     final uid = SupabaseAuthHelper.currentUid;
-    if (uid == null) return;
+    if (uid == null) return cloudTimes;
     final db = ref.read(databaseProvider);
     final rows = await _db.from('crm_projects').select().eq('owner_uid', uid);
     for (final raw in rows as List) {
@@ -342,9 +386,13 @@ class CloudCrmRepository {
       final deadline = DateTime.tryParse(map['deadline'] as String? ?? '');
 
       if (localId != null && localId > 0) {
+        cloudTimes[localId] = cloudUpdated;
         final existing = await db.getProjectForUser(ownerUserId, localId);
         if (existing != null) {
-          if (cloudUpdated.isAfter(existing.updatedAt)) {
+          if (shouldPullCloudRow(
+            localUpdated: existing.updatedAt,
+            cloudUpdated: cloudUpdated,
+          )) {
             await db.updateProject(
               existing.copyWith(
                 name: map['name'] as String? ?? existing.name,
@@ -376,8 +424,10 @@ class CloudCrmRepository {
           priority: Value(map['priority'] as String? ?? 'medium'),
           startDate: Value(start?.toLocal()),
           deadline: Value(deadline?.toLocal()),
+          updatedAt: Value(cloudUpdated),
         ),
       );
+      cloudTimes[newId] = cloudUpdated;
       final cloudId = map['id'] as String?;
       if (cloudId != null) {
         try {
@@ -385,11 +435,13 @@ class CloudCrmRepository {
         } catch (_) {}
       }
     }
+    return cloudTimes;
   }
 
-  Future<void> pullInvoices({required int ownerUserId}) async {
+  Future<Map<int, DateTime>> pullInvoices({required int ownerUserId}) async {
+    final cloudTimes = <int, DateTime>{};
     final uid = SupabaseAuthHelper.currentUid;
-    if (uid == null) return;
+    if (uid == null) return cloudTimes;
     final db = ref.read(databaseProvider);
     final rows = await _db.from('crm_invoices').select().eq('owner_uid', uid);
     for (final raw in rows as List) {
@@ -430,9 +482,13 @@ class CloudCrmRepository {
       final lineItemsJson = jsonEncode(map['line_items'] ?? []);
 
       if (localId != null && localId > 0) {
+        cloudTimes[localId] = cloudUpdated;
         final existing = await db.getInvoiceForUser(ownerUserId, localId);
         if (existing != null) {
-          if (cloudUpdated.isAfter(existing.updatedAt)) {
+          if (shouldPullCloudRow(
+            localUpdated: existing.updatedAt,
+            cloudUpdated: cloudUpdated,
+          )) {
             await db.updateInvoice(
               existing.copyWith(
                 invoiceNumber: map['invoice_number'] as String? ?? existing.invoiceNumber,
@@ -470,8 +526,10 @@ class CloudCrmRepository {
           amountPaid: Value((map['amount_paid'] as num?)?.toDouble() ?? 0),
           lineItems: Value(lineItemsJson),
           dueDate: Value(due?.toLocal()),
+          updatedAt: Value(cloudUpdated),
         ),
       );
+      cloudTimes[newId] = cloudUpdated;
       final cloudId = map['id'] as String?;
       if (cloudId != null) {
         try {
@@ -479,6 +537,7 @@ class CloudCrmRepository {
         } catch (_) {}
       }
     }
+    return cloudTimes;
   }
 
   Future<void> _upsertByLocalId({

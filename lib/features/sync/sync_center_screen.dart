@@ -56,7 +56,7 @@ class _SyncCenterScreenState extends ConsumerState<SyncCenterScreen> {
   }
 
   Future<void> _process() async {
-    await ref.read(syncOutboxServiceProvider).processQueue();
+    await ref.read(syncOutboxServiceProvider).processQueue(ignoreBackoff: true);
     await _reload();
   }
 

@@ -21,4 +21,33 @@ void main() {
     expect(calculateProposalFeeBreakdown(-50).clivoraNetMinor, 0);
     expect(calculateProposalFeeBreakdown(double.nan).upworkSavedMinor, 0);
   });
+
+  test('formatAutoReleaseCountdown reports days/hours, sub-day hours, and elapsed state', () {
+    const submitted = '2026-12-01T00:00:00.000Z';
+    expect(
+      formatAutoReleaseCountdown(
+        submitted,
+        now: DateTime.utc(2026, 12, 3, 6, 0),
+      ),
+      '14-Day Auto-Release: 11d 18h left in review window.',
+    );
+    expect(
+      formatAutoReleaseCountdown(
+        submitted,
+        now: DateTime.utc(2026, 12, 14, 18, 0),
+      ),
+      '14-Day Auto-Release: 6h left in review window.',
+    );
+    expect(
+      formatAutoReleaseCountdown(
+        submitted,
+        now: DateTime.utc(2026, 12, 16, 0, 0),
+      ),
+      '14-day review window elapsed - eligible for release.',
+    );
+    expect(
+      formatAutoReleaseCountdown(null),
+      '14-Day Auto-Release Protection: Work submitted for review.',
+    );
+  });
 }

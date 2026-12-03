@@ -141,3 +141,27 @@ ProposalFeeBreakdown calculateProposalFeeBreakdown(double amount) {
     fiverrSavedMinor: fiverrFeeMinor,
   );
 }
+
+/// Computes remaining time in the deterministic 14-day escrow review window.
+String formatAutoReleaseCountdown(String? submittedAtIso, {DateTime? now}) {
+  if (submittedAtIso == null || submittedAtIso.trim().isEmpty) {
+    return '14-Day Auto-Release Protection: Work submitted for review.';
+  }
+  final submittedAt = DateTime.tryParse(submittedAtIso);
+  if (submittedAt == null) {
+    return '14-Day Auto-Release Protection: Work submitted for review.';
+  }
+  final deadline = submittedAt.toUtc().add(const Duration(days: 14));
+  final current = (now ?? DateTime.now()).toUtc();
+  final remaining = deadline.difference(current);
+  if (remaining <= Duration.zero) {
+    return '14-day review window elapsed - eligible for release.';
+  }
+  final days = remaining.inDays;
+  final hours = remaining.inHours % 24;
+  if (days > 0) {
+    return '14-Day Auto-Release: ${days}d ${hours}h left in review window.';
+  }
+  final displayHours = hours > 0 ? hours : 1;
+  return '14-Day Auto-Release: ${displayHours}h left in review window.';
+}

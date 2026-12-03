@@ -151,7 +151,7 @@ class _ClivoraAppState extends ConsumerState<ClivoraApp> with WidgetsBindingObse
 
   Future<void> _onBackOnline() async {
     invalidateOnReconnect(ref);
-    await ref.read(syncOutboxServiceProvider).processQueue();
+    await ref.read(syncOutboxServiceProvider).processQueue(ignoreBackoff: true);
     await ref.read(syncOutboxServiceProvider).reconcileInvoiceShares();
     await ref.read(contractSyncServiceProvider).reconcileSignedContracts();
     ref.read(adminSyncServiceProvider).syncPendingEvents();
