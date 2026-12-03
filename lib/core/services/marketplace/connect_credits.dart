@@ -165,3 +165,114 @@ String formatAutoReleaseCountdown(String? submittedAtIso, {DateTime? now}) {
   final displayHours = hours > 0 ? hours : 1;
   return '14-Day Auto-Release: ${displayHours}h left in review window.';
 }
+
+class MobileEscrowSummary {
+  const MobileEscrowSummary({
+    required this.totalCount,
+    required this.pendingMinor,
+    required this.lockedMinor,
+    required this.inReviewMinor,
+    required this.releasedMinor,
+    required this.disputedMinor,
+    required this.totalVolumeMinor,
+    required this.freelancerFeeSavedVsUpworkMinor,
+    required this.clientFeeSavedVsUpworkMinor,
+  });
+
+  final int totalCount;
+  final int pendingMinor;
+  final int lockedMinor;
+  final int inReviewMinor;
+  final int releasedMinor;
+  final int disputedMinor;
+  final int totalVolumeMinor;
+  final int freelancerFeeSavedVsUpworkMinor;
+  final int clientFeeSavedVsUpworkMinor;
+
+  double get pending => pendingMinor / 100.0;
+  double get locked => (lockedMinor + inReviewMinor) / 100.0;
+  double get inReview => inReviewMinor / 100.0;
+  double get released => releasedMinor / 100.0;
+  double get disputed => disputedMinor / 100.0;
+  double get freelancerSavedVsUpwork => freelancerFeeSavedVsUpworkMinor / 100.0;
+  double get clientSavedVsUpwork => clientFeeSavedVsUpworkMinor / 100.0;
+}
+
+/// Computes exact minor-unit escrow totals and 0% fee savings across milestones.
+MobileEscrowSummary computeMobileEscrowSummary(List<Map<String, dynamic>> milestones) {
+  var pendingMinor = 0;
+  var lockedMinor = 0;
+  var inReviewMinor = 0;
+  var releasedMinor = 0;
+  var disputedMinor = 0;
+  var totalMinor = 0;
+
+  for (final m in milestones) {
+    final rawAmt = double.tryParse(m['amount']?.toString() ?? '0') ?? 0;
+    final minor = rawAmt.isFinite && rawAmt > 0 ? (rawAmt * 100).round() : 0;
+    final status = (m['status']?.toString() ?? '').toLowerCase();
+    totalMinor += minor;
+
+    if (status == 'pending' || status == 'pending_funding') {
+      pendingMinor += minor;
+    } else if (status == 'funded') {
+      lockedMinor += minor;
+    } else if (status == 'submitted') {
+      inReviewMinor += minor;
+    } else if (status == 'released') {
+      releasedMinor += minor;
+    } else if (status == 'disputed') {
+      disputedMinor += minor;
+    }
+  }
+
+  return MobileEscrowSummary(
+    totalCount: milestones.length,
+    pendingMinor: pendingMinor,
+    lockedMinor: lockedMinor,
+    inReviewMinor: inReviewMinor,
+    releasedMinor: releasedMinor,
+    disputedMinor: disputedMinor,
+    totalVolumeMinor: totalMinor,
+    freelancerFeeSavedVsUpworkMinor: (totalMinor * 10 / 100).round(),
+    clientFeeSavedVsUpworkMinor: (totalMinor * 799 / 10000).round(),
+  );
+}
+
+/// Resolves human-readable title for a Connect proposal from job/need/client context.
+String resolveProposalTitle({
+  String? needTitle,
+  String? jobTitle,
+  String? clientName,
+  required bool isClientView,
+}) {
+  final need = needTitle?.trim() ?? '';
+  if (need.isNotEmpty) return need;
+  final job = jobTitle?.trim() ?? '';
+  if (job.isNotEmpty) return job;
+  final client = clientName?.trim() ?? '';
+  if (client.isNotEmpty) {
+    return isClientView ? 'Proposal for $client' : 'Role at $client';
+  }
+  return isClientView ? 'Job proposal' : 'Direct proposal';
+}
+
+/// Formats a client read-receipt badge string when a proposal has been opened.
+String? formatProposalReadReceipt(
+  bool isViewed,
+  String? viewedAtIso,
+  String? status,
+) {
+  final s = (status ?? '').toLowerCase();
+  if (!isViewed && s != 'viewed') return null;
+  if (viewedAtIso != null && viewedAtIso.trim().isNotEmpty) {
+    final parsed = DateTime.tryParse(viewedAtIso);
+    if (parsed != null) {
+      final local = parsed.toLocal();
+      final mm = local.month.toString().padLeft(2, '0');
+      final dd = local.day.toString().padLeft(2, '0');
+      return 'Opened by client ($mm/$dd)';
+    }
+  }
+  return 'Opened by client';
+}

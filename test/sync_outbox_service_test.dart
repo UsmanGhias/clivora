@@ -244,4 +244,30 @@ void main() {
       isTrue,
     );
   });
+
+  test('computeRetryWakeupDelay bounds retry wakeup timers between 1s and 5m', () {
+    final now = DateTime.utc(2026, 12, 3, 12, 0, 0);
+    expect(SyncOutboxService.computeRetryWakeupDelay(null, now: now), isNull);
+    expect(
+      SyncOutboxService.computeRetryWakeupDelay(
+        now.subtract(const Duration(seconds: 5)),
+        now: now,
+      ),
+      const Duration(seconds: 1),
+    );
+    expect(
+      SyncOutboxService.computeRetryWakeupDelay(
+        now.add(const Duration(seconds: 45)),
+        now: now,
+      ),
+      const Duration(seconds: 45),
+    );
+    expect(
+      SyncOutboxService.computeRetryWakeupDelay(
+        now.add(const Duration(minutes: 20)),
+        now: now,
+      ),
+      const Duration(minutes: 5),
+    );
+  });
 }

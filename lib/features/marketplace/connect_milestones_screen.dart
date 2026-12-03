@@ -21,6 +21,7 @@ class ConnectMilestonesScreen extends ConsumerStatefulWidget {
 class _ConnectMilestonesScreenState
     extends ConsumerState<ConnectMilestonesScreen> {
   bool _loading = true;
+  String? _busyMilestoneId;
   String? _error;
   List<Map<String, dynamic>> _milestones = [];
   String _filter = 'all'; // all | funded | submitted | pending_funding | released | disputed
@@ -139,9 +140,11 @@ class _ConnectMilestonesScreenState
 
     if (confirmed != true) return;
 
+    final id = row['id'] as String;
+    setState(() => _busyMilestoneId = id);
     try {
       final svc = ref.read(connectMarketplaceServiceProvider);
-      await svc.approveAndReleaseMilestone(milestoneId: row['id'] as String);
+      await svc.approveAndReleaseMilestone(milestoneId: id);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Escrow funds released successfully.')),
@@ -152,6 +155,8 @@ class _ConnectMilestonesScreenState
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Error: $e'), backgroundColor: ClivoraColors.errorRed),
       );
+    } finally {
+      if (mounted) setState(() => _busyMilestoneId = null);
     }
   }
 
@@ -237,6 +242,7 @@ class _ConnectMilestonesScreenState
   @override
   Widget build(BuildContext context) {
     final myUid = SupabaseAuthHelper.currentUid;
+    final summary = computeMobileEscrowSummary(_milestones);
 
     final filtered = _filter == 'all'
         ? _milestones
@@ -277,6 +283,37 @@ class _ConnectMilestonesScreenState
               ],
             ),
           ),
+          if (!_loading && _milestones.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: _kpiTile(
+                      'Locked',
+                      '\$${summary.locked.toStringAsFixed(0)}',
+                      Colors.blue.shade800,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _kpiTile(
+                      'Released',
+                      '\$${summary.released.toStringAsFixed(0)}',
+                      Colors.green.shade800,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _kpiTile(
+                      'Saved vs Upwork',
+                      '\$${summary.freelancerSavedVsUpwork.toStringAsFixed(0)}',
+                      ClivoraColors.primaryDark,
+                    ),
+                  ),
+                ],
+              ),
+            ),
 
           // Filter Chips
           SingleChildScrollView(
@@ -335,6 +372,37 @@ class _ConnectMilestonesScreenState
                               },
                             ),
                           ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _kpiTile(String label, String value, Color valueColor) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: Theme.of(context).cardColor,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Theme.of(context).dividerColor),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 10, color: ClivoraColors.textSecondary),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w800,
+              color: valueColor,
+            ),
           ),
         ],
       ),
@@ -485,12 +553,16 @@ class _ConnectMilestonesScreenState
           ],
           const SizedBox(height: 12),
           // Action Buttons
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 8,
+            runSpacing: 8,
             children: [
               if (isClient && (status == 'pending' || status == 'pending_funding'))
                 FilledButton.icon(
-                  onPressed: () => _fundEscrowViaWeb(row),
+                  onPressed: _busyMilestoneId == row['id']
+                      ? null
+                      : () => _fundEscrowViaWeb(row),
                   icon: const Icon(Icons.lock_outline, size: 16),
                   label: const Text('Fund Escrow'),
                   style: FilledButton.styleFrom(
@@ -500,7 +572,9 @@ class _ConnectMilestonesScreenState
                 ),
               if (isFreelancer && status == 'funded')
                 FilledButton.icon(
-                  onPressed: () => _submitDeliverable(row),
+                  onPressed: _busyMilestoneId == row['id']
+                      ? null
+                      : () => _submitDeliverable(row),
                   icon: const Icon(Icons.upload_file, size: 16),
                   label: const Text('Submit Deliverable'),
                   style: FilledButton.styleFrom(
@@ -508,9 +582,12 @@ class _ConnectMilestonesScreenState
                     textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
                   ),
                 ),
-              if (isClient && status == 'submitted') ...[
+              if ((isClient || isFreelancer) &&
+                  (status == 'funded' || status == 'submitted'))
                 OutlinedButton(
-                  onPressed: () => _raiseDispute(row),
+                  onPressed: _busyMilestoneId == row['id']
+                      ? null
+                      : () => _raiseDispute(row),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: ClivoraColors.errorRed,
                     side: const BorderSide(color: ClivoraColors.errorRed),
@@ -518,9 +595,11 @@ class _ConnectMilestonesScreenState
                   ),
                   child: const Text('Raise Dispute'),
                 ),
-                const SizedBox(width: 8),
+              if (isClient && (status == 'submitted' || status == 'funded'))
                 FilledButton.icon(
-                  onPressed: () => _approveRelease(row),
+                  onPressed: _busyMilestoneId == row['id']
+                      ? null
+                      : () => _approveRelease(row),
                   icon: const Icon(Icons.check, size: 16),
                   label: const Text('Approve & Release'),
                   style: FilledButton.styleFrom(
@@ -528,7 +607,6 @@ class _ConnectMilestonesScreenState
                     textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
                   ),
                 ),
-              ],
             ],
           ),
         ],

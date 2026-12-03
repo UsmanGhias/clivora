@@ -635,24 +635,29 @@ class SyncOutboxService {
         }
       } while (_recheckRequested);
 
-      if (!abortedForNetwork) {
-        final nextRetryAt = await _db.nextOutboxRetryAt(ownerUserId: _localOwnerId);
-        if (nextRetryAt != null) {
-          final rawDelay = nextRetryAt.difference(DateTime.now());
-          final delay = rawDelay < const Duration(seconds: 1)
-              ? const Duration(seconds: 1)
-              : (rawDelay > const Duration(minutes: 5)
-                  ? const Duration(minutes: 5)
-                  : rawDelay);
-          _retryWakeupTimer = Timer(delay, () {
-            processQueue();
-          });
-        }
+      final nextRetryAt = await _db.nextOutboxRetryAt(ownerUserId: _localOwnerId);
+      final wakeupDelay = computeRetryWakeupDelay(nextRetryAt);
+      if (wakeupDelay != null) {
+        _retryWakeupTimer = Timer(wakeupDelay, () async {
+          if (SupabaseAuthHelper.currentUid == null) return;
+          if (await ref.read(connectivityServiceProvider).isOnlineNow()) {
+            await processQueue();
+          }
+        });
       }
     } finally {
       _recheckRequested = false;
       _processing = false;
     }
+  }
+
+  /// Computes a bounded timer delay (1s..5m) for the next retry wakeup, or null if none.
+  static Duration? computeRetryWakeupDelay(DateTime? nextRetryAt, {DateTime? now}) {
+    if (nextRetryAt == null) return null;
+    final rawDelay = nextRetryAt.difference(now ?? DateTime.now());
+    if (rawDelay < const Duration(seconds: 1)) return const Duration(seconds: 1);
+    if (rawDelay > const Duration(minutes: 5)) return const Duration(minutes: 5);
+    return rawDelay;
   }
 
   Duration _backoff(int retries) {

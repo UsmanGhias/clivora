@@ -672,7 +672,8 @@ class ConnectMarketplaceService {
           .select(_safeProposalColumns)
           .eq('from_user_id', uid)
           .order('created_at', ascending: false);
-      return (res as List).cast<Map<String, dynamic>>();
+      final list = (res as List).cast<Map<String, dynamic>>();
+      return _enrichProposalRows(auth.client, list, isClientView: false);
     } catch (e) {
       throw mapConnectRpcError(e);
     }
@@ -687,8 +688,146 @@ class ConnectMarketplaceService {
           .select(_safeProposalColumns)
           .eq('to_user_id', uid)
           .order('created_at', ascending: false);
-      return (res as List).cast<Map<String, dynamic>>();
+      final list = (res as List).cast<Map<String, dynamic>>();
+      return _enrichProposalRows(auth.client, list, isClientView: true);
     } catch (e) {
+      throw mapConnectRpcError(e);
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> _enrichProposalRows(
+    SupabaseClient c,
+    List<Map<String, dynamic>> rows, {
+    required bool isClientView,
+  }) async {
+    if (rows.isEmpty) return rows;
+    final jobIds = rows
+        .map((r) => r['job_id']?.toString())
+        .whereType<String>()
+        .where((id) => id.isNotEmpty)
+        .toSet()
+        .toList();
+    final needIds = rows
+        .map((r) => r['need_id']?.toString())
+        .whereType<String>()
+        .where((id) => id.isNotEmpty)
+        .toSet()
+        .toList();
+    final peerIds = rows
+        .map((r) => (isClientView ? r['from_user_id'] : r['to_user_id'])?.toString())
+        .whereType<String>()
+        .where((id) => id.isNotEmpty)
+        .toSet()
+        .toList();
+
+    final jobMap = <String, Map<String, dynamic>>{};
+    final needMap = <String, Map<String, dynamic>>{};
+    final profileMap = <String, String>{};
+
+    await Future.wait([
+      if (jobIds.isNotEmpty)
+        c
+            .from('connect_jobs')
+            .select('id,title,company_name,salary_min,salary_max,currency')
+            .inFilter('id', jobIds)
+            .then((data) {
+          for (final item in (data as List)) {
+            final m = Map<String, dynamic>.from(item as Map);
+            final id = m['id']?.toString();
+            if (id != null) jobMap[id] = m;
+          }
+        }).catchError((_) {}),
+      if (needIds.isNotEmpty)
+        c
+            .from('connect_need_posts')
+            .select('id,title,budget_band')
+            .inFilter('id', needIds)
+            .then((data) {
+          for (final item in (data as List)) {
+            final m = Map<String, dynamic>.from(item as Map);
+            final id = m['id']?.toString();
+            if (id != null) needMap[id] = m;
+          }
+        }).catchError((_) {}),
+      if (peerIds.isNotEmpty)
+        c.from('profiles').select('id,name').inFilter('id', peerIds).then((data) {
+          for (final item in (data as List)) {
+            final m = Map<String, dynamic>.from(item as Map);
+            final id = m['id']?.toString();
+            final name = m['name']?.toString();
+            if (id != null && name != null && name.trim().isNotEmpty) {
+              profileMap[id] = name.trim();
+            }
+          }
+        }).catchError((_) {}),
+    ]);
+
+    return rows.map((r) {
+      final job = r['job_id'] != null ? jobMap[r['job_id'].toString()] : null;
+      final need = r['need_id'] != null ? needMap[r['need_id'].toString()] : null;
+      final peerId = (isClientView ? r['from_user_id'] : r['to_user_id'])?.toString();
+      final jobTitle = job?['title'] != null ? cleanJobText(job!['title']) : null;
+      final companyName =
+          job?['company_name'] != null ? cleanJobText(job!['company_name']) : null;
+      final needTitle = need?['title'] != null ? cleanJobText(need!['title']) : null;
+
+      String? budgetBand = need?['budget_band']?.toString();
+      if ((budgetBand == null || budgetBand.isEmpty) && job != null) {
+        final minSal = job['salary_min'];
+        final maxSal = job['salary_max'];
+        if (minSal != null && maxSal != null) {
+          budgetBand = '\$$minSal - \$$maxSal USD';
+        } else if (minSal != null) {
+          budgetBand = '\$$minSal USD';
+        }
+      }
+
+      final resolvedTitle = resolveProposalTitle(
+        needTitle: needTitle,
+        jobTitle: jobTitle,
+        clientName: companyName ?? r['client_name']?.toString(),
+        isClientView: isClientView,
+      );
+      final counterpartName = isClientView
+          ? (peerId != null ? profileMap[peerId] : null) ?? 'Freelancer'
+          : companyName ??
+              r['client_name']?.toString() ??
+              (peerId != null ? profileMap[peerId] : null) ??
+              'Client';
+
+      return {
+        ...r,
+        'resolved_title': resolvedTitle,
+        'counterpart_name': counterpartName,
+        'budget_band': budgetBand,
+      };
+    }).toList();
+  }
+
+  Future<void> withdrawProposal(String proposalId) async {
+    final auth = await _requireAuthedClient();
+    try {
+      await auth.client.rpc('connect_withdraw_proposal', params: {
+        'p_proposal_id': proposalId,
+      });
+    } catch (e) {
+      final raw = e.toString().toLowerCase();
+      if (raw.contains('connect_withdraw_proposal') || raw.contains('pgrst202')) {
+        try {
+          await auth.client
+              .from('connect_proposals')
+              .update({
+                'status': 'withdrawn',
+                'updated_at': DateTime.now().toUtc().toIso8601String(),
+              })
+              .eq('id', proposalId)
+              .eq('from_user_id', auth.uid)
+              .inFilter('status', const ['pending', 'viewed', 'shortlisted']);
+          return;
+        } catch (e2) {
+          throw mapConnectRpcError(e2);
+        }
+      }
       throw mapConnectRpcError(e);
     }
   }

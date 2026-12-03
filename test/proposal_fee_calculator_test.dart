@@ -50,4 +50,60 @@ void main() {
       '14-Day Auto-Release Protection: Work submitted for review.',
     );
   });
+
+  test('computeMobileEscrowSummary calculates exact minor-unit totals and savings', () {
+    final summary = computeMobileEscrowSummary([
+      {'amount': 500, 'status': 'pending_funding'},
+      {'amount': 1000, 'status': 'funded'},
+      {'amount': 250.5, 'status': 'submitted'},
+      {'amount': 750, 'status': 'released'},
+      {'amount': -20, 'status': 'disputed'},
+    ]);
+    expect(summary.totalCount, 5);
+    expect(summary.pendingMinor, 50000);
+    expect(summary.lockedMinor, 100000);
+    expect(summary.inReviewMinor, 25050);
+    expect(summary.releasedMinor, 75000);
+    expect(summary.disputedMinor, 0);
+    expect(summary.totalVolumeMinor, 250050);
+    expect(summary.locked, 1250.5);
+    expect(summary.freelancerSavedVsUpwork, 250.05);
+    expect(summary.clientSavedVsUpwork, 199.79);
+  });
+
+  test('resolveProposalTitle and formatProposalReadReceipt handle fallbacks', () {
+    expect(
+      resolveProposalTitle(
+        needTitle: 'Flutter POS Build',
+        jobTitle: 'Senior Engineer',
+        clientName: 'Acme',
+        isClientView: false,
+      ),
+      'Flutter POS Build',
+    );
+    expect(
+      resolveProposalTitle(
+        needTitle: null,
+        jobTitle: null,
+        clientName: 'Northwind',
+        isClientView: false,
+      ),
+      'Role at Northwind',
+    );
+    expect(
+      resolveProposalTitle(
+        needTitle: null,
+        jobTitle: null,
+        clientName: 'Northwind',
+        isClientView: true,
+      ),
+      'Proposal for Northwind',
+    );
+    expect(formatProposalReadReceipt(false, null, 'pending'), isNull);
+    expect(formatProposalReadReceipt(true, null, 'viewed'), 'Opened by client');
+    expect(
+      formatProposalReadReceipt(true, '2026-12-03T10:00:00.000Z', 'viewed'),
+      contains('Opened by client ('),
+    );
+  });
 }
