@@ -276,3 +276,62 @@ String? formatProposalReadReceipt(
   }
   return 'Opened by client';
 }
+
+/// Returns true when a Connect feed item represents a `connect_jobs` listing
+/// (direct Clivora client job or crawled opportunity) rather than a
+/// `connect_need_posts` contact-only brief.
+bool isMarketplaceJobListing(Map<String, dynamic> row) {
+  final kind = row['entry_kind']?.toString().trim().toLowerCase();
+  if (kind == 'job') return true;
+  if (kind == 'need') return false;
+  if (row['is_crawled_job'] == true) return true;
+  final company = row['company_name']?.toString().trim() ?? '';
+  return company.isNotEmpty;
+}
+
+String _formatMilestoneAmount(int minorUnits) {
+  final whole = minorUnits ~/ 100;
+  final cents = minorUnits % 100;
+  if (cents == 0) return '\$$whole USD';
+  return '\$${(minorUnits / 100).toStringAsFixed(2)} USD';
+}
+
+/// Builds a dollar-exact milestone breakdown string for mobile proposal pitches.
+String buildMobileMilestoneSplitPlan({
+  required double totalAmount,
+  required int totalDays,
+  required String template,
+}) {
+  final safeDays = totalDays > 0 ? totalDays : 14;
+  final safeMinor =
+      totalAmount.isFinite && totalAmount > 0 ? (totalAmount * 100).round() : 0;
+  final hasAmount = safeMinor > 0;
+
+  if (template == 'two_phase') {
+    final p1Minor = (safeMinor * 0.5).round();
+    final p2Minor = safeMinor - p1Minor;
+    final d1 = (safeDays * 0.5).round().clamp(1, safeDays);
+    final d2 = (safeDays - d1) > 0 ? (safeDays - d1) : 1;
+    final l1 = hasAmount ? ' (${_formatMilestoneAmount(p1Minor)})' : ' (50%)';
+    final l2 = hasAmount ? ' (${_formatMilestoneAmount(p2Minor)})' : ' (50%)';
+    return [
+      '1. Kickoff & Core Implementation$l1 - Day 1 to Day $d1',
+      '2. QA, Revisions & Production Handoff$l2 - Day ${d1 + 1} to Day ${d1 + d2}',
+    ].join('\n');
+  }
+
+  final p1Minor = (safeMinor * 0.3).round();
+  final p2Minor = (safeMinor * 0.4).round();
+  final p3Minor = safeMinor - p1Minor - p2Minor;
+  final d1 = (safeDays * 0.25).round().clamp(1, safeDays);
+  final d2 = (safeDays * 0.5).round().clamp(1, safeDays);
+  final d3 = (safeDays - d1 - d2) > 0 ? (safeDays - d1 - d2) : 1;
+  final l1 = hasAmount ? ' (${_formatMilestoneAmount(p1Minor)})' : ' (30%)';
+  final l2 = hasAmount ? ' (${_formatMilestoneAmount(p2Minor)})' : ' (40%)';
+  final l3 = hasAmount ? ' (${_formatMilestoneAmount(p3Minor)})' : ' (30%)';
+  return [
+    '1. Architecture, Schema & Wireframes$l1 - Day 1 to Day $d1',
+    '2. Core Build & Staging Demo$l2 - Day ${d1 + 1} to Day ${d1 + d2}',
+    '3. Testing, Launch & Handover$l3 - Day ${d1 + d2 + 1} to Day ${d1 + d2 + d3}',
+  ].join('\n');
+}

@@ -278,6 +278,7 @@ class ConnectMarketplaceService {
           'location': cleanJobText(row['location'] ?? 'Remote'),
           'seo_slug': row['seo_slug'],
           'category': row['category'],
+          'entry_kind': 'job',
           'is_crawled_job': isExternal,
         });
       }
@@ -297,6 +298,7 @@ class ConnectMarketplaceService {
 
       for (final n in (needRows as List)) {
         final row = Map<String, dynamic>.from(n as Map);
+        row['entry_kind'] = 'need';
         row['is_crawled_job'] = false;
         combined.add(row);
       }
@@ -312,6 +314,7 @@ class ConnectMarketplaceService {
     required String jobId,
     required String message,
     String? companyName,
+    String? jobTitle,
     String? companyEmail,
     required double amount,
     int timelineDays = 7,
@@ -349,6 +352,7 @@ class ConnectMarketplaceService {
               'proposalId': proposalId,
               'jobId': jobId,
               'companyName': companyName,
+              if (jobTitle != null && jobTitle.trim().isNotEmpty) 'jobTitle': jobTitle.trim(),
               'amount': amount,
               'timelineDays': timelineDays,
               'pitchMessage': message.trim(),

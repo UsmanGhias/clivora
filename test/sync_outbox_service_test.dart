@@ -270,4 +270,39 @@ void main() {
       const Duration(minutes: 5),
     );
   });
+
+  test('resetEntryForManualRetry restores retry budget and clears lastError for known kinds', () async {
+    final failedId = await db.insertSyncOutbox(
+      SyncOutboxEntriesCompanion.insert(
+        operationId: 'perm-fail-1',
+        kind: 'crm_sync_all',
+        payloadJson: const Value('{}'),
+        status: const Value('permanently_failed'),
+        retries: const Value(10),
+        lastError: const Value('SocketException: Network unreachable'),
+        nextAttemptAt: Value(DateTime.now().add(const Duration(minutes: 5))),
+      ),
+    );
+    final unknownId = await db.insertSyncOutbox(
+      SyncOutboxEntriesCompanion.insert(
+        operationId: 'unknown-fail-1',
+        kind: 'unknown_legacy_kind',
+        status: const Value('permanently_failed'),
+        retries: const Value(10),
+      ),
+    );
+
+    expect(await SyncOutboxService.resetEntryForManualRetry(db, failedId), isTrue);
+    expect(await SyncOutboxService.resetEntryForManualRetry(db, unknownId), isFalse);
+
+    final active = await db.listActiveOutbox();
+    final resetRow = active.firstWhere((r) => r.id == failedId);
+    expect(resetRow.status, 'pending');
+    expect(resetRow.retries, 0);
+    expect(resetRow.lastError, isNull);
+    expect(resetRow.nextAttemptAt, isNull);
+
+    final unknownRow = active.firstWhere((r) => r.id == unknownId);
+    expect(unknownRow.status, 'permanently_failed');
+  });
 }

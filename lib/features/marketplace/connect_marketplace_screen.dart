@@ -424,11 +424,15 @@ class _ConnectMarketplaceScreenState
   }
 
   Future<void> _contactNeed(Map<String, dynamic> row) async {
-    final isCrawled = row['is_crawled_job'] == true;
-    final companyName = row['company_name'] as String?;
+    final isJob = isMarketplaceJobListing(row);
+    final companyName = (row['company_name'] as String?)?.trim();
+    final jobTitle = (row['title'] as String?)?.trim();
 
-    if (isCrawled) {
-      final details = await _askProposalDetails(companyName ?? 'this role');
+    if (isJob) {
+      final targetLabel = (companyName != null && companyName.isNotEmpty)
+          ? companyName
+          : (jobTitle != null && jobTitle.isNotEmpty ? jobTitle : 'this role');
+      final details = await _askProposalDetails(targetLabel);
       if (details == null) return;
       try {
         final svc = ref.read(connectMarketplaceServiceProvider);
@@ -438,6 +442,7 @@ class _ConnectMarketplaceScreenState
           amount: details.amount,
           timelineDays: details.timelineDays,
           companyName: companyName,
+          jobTitle: jobTitle,
         );
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -486,6 +491,7 @@ class _ConnectMarketplaceScreenState
     String companyName,
   ) async {
     final msgCtrl = TextEditingController();
+    final milestonesCtrl = TextEditingController();
     final amtCtrl = TextEditingController(text: '250');
     final daysCtrl = TextEditingController(text: '7');
     try {
@@ -494,6 +500,7 @@ class _ConnectMarketplaceScreenState
         builder: (ctx) => StatefulBuilder(
           builder: (ctx, setDialogState) {
             final parsedAmt = double.tryParse(amtCtrl.text.trim()) ?? 0;
+            final parsedDays = int.tryParse(daysCtrl.text.trim()) ?? 14;
             final breakdown = calculateProposalFeeBreakdown(parsedAmt);
             return AlertDialog(
               title: Text('Apply to $companyName (\$0 Fee)'),
@@ -523,6 +530,7 @@ class _ConnectMarketplaceScreenState
                           child: TextField(
                             controller: daysCtrl,
                             keyboardType: TextInputType.number,
+                            onChanged: (_) => setDialogState(() {}),
                             decoration: const InputDecoration(
                               labelText: 'Days',
                               hintText: '7',
@@ -564,6 +572,44 @@ class _ConnectMarketplaceScreenState
                         hintText: 'Pitch your experience and portfolio links...',
                       ),
                     ),
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        ActionChip(
+                          label: const Text('+ 50/50 Split', style: TextStyle(fontSize: 11)),
+                          onPressed: () {
+                            milestonesCtrl.text = buildMobileMilestoneSplitPlan(
+                              totalAmount: parsedAmt,
+                              totalDays: parsedDays,
+                              template: 'two_phase',
+                            );
+                            setDialogState(() {});
+                          },
+                        ),
+                        ActionChip(
+                          label: const Text('+ 3-Phase Plan', style: TextStyle(fontSize: 11)),
+                          onPressed: () {
+                            milestonesCtrl.text = buildMobileMilestoneSplitPlan(
+                              totalAmount: parsedAmt,
+                              totalDays: parsedDays,
+                              template: 'three_phase',
+                            );
+                            setDialogState(() {});
+                          },
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    TextField(
+                      controller: milestonesCtrl,
+                      maxLines: 3,
+                      decoration: const InputDecoration(
+                        labelText: 'Suggested Milestones (optional)',
+                        hintText: '1. Kickoff & Core Build\n2. QA & Production Handoff',
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -576,22 +622,26 @@ class _ConnectMarketplaceScreenState
                   onPressed: () {
                     final amt = double.tryParse(amtCtrl.text.trim()) ?? 0;
                     final days = int.tryParse(daysCtrl.text.trim()) ?? 7;
-                    final msg = msgCtrl.text.trim();
+                    final pitch = msgCtrl.text.trim();
+                    final plan = milestonesCtrl.text.trim();
                     if (amt <= 0) {
                       ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(content: Text('Please enter a bid amount greater than \$0.')),
                       );
                       return;
                     }
-                    if (msg.isEmpty) {
+                    if (pitch.isEmpty) {
                       ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(content: Text('Please enter a cover pitch.')),
                       );
                       return;
                     }
+                    final combinedMessage = plan.isEmpty
+                        ? pitch
+                        : '$pitch\n\nMilestones:\n$plan';
                     Navigator.pop(
                       ctx,
-                      (message: msg, amount: amt, timelineDays: days > 0 ? days : 7),
+                      (message: combinedMessage, amount: amt, timelineDays: days > 0 ? days : 7),
                     );
                   },
                   child: const Text('Submit Proposal'),
@@ -604,6 +654,7 @@ class _ConnectMarketplaceScreenState
     } finally {
       Future<void>.delayed(const Duration(milliseconds: 300), () {
         msgCtrl.dispose();
+        milestonesCtrl.dispose();
         amtCtrl.dispose();
         daysCtrl.dispose();
       });

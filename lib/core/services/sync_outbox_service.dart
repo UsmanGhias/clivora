@@ -702,27 +702,48 @@ class SyncOutboxService {
         ),
       );
     }
-    await processQueue();
+    await _updateBanner();
+    await processQueue(ignoreBackoff: true);
+  }
+
+  /// Resets a single active outbox row for manual retry, restoring its retry budget.
+  static Future<bool> resetEntryForManualRetry(
+    AppDatabase db,
+    int id, {
+    int? ownerUserId,
+  }) async {
+    final rows = await db.listActiveOutbox(ownerUserId: ownerUserId);
+    final matches = rows.where((r) => r.id == id);
+    if (matches.isEmpty) return false;
+    final row = matches.first;
+    if (isUnknownOutboxKind(row.kind)) return false;
+    await db.updateSyncOutbox(
+      row.copyWith(
+        status: 'pending',
+        retries: 0,
+        nextAttemptAt: const Value(null),
+        updatedAt: DateTime.now(),
+        lastError: const Value(null),
+      ),
+    );
+    return true;
   }
 
   Future<void> retryOne(int id) async {
     await ensureMigrated();
-    final rows = await _db.listActiveOutbox(ownerUserId: _localOwnerId);
-    final matches = rows.where((r) => r.id == id);
-    if (matches.isEmpty) return;
-    final row = matches.first;
-    if (_isUnknownKind(row.kind)) return;
-    await _db.updateSyncOutbox(
-      row.copyWith(
-        status: 'pending',
-        nextAttemptAt: const Value(null),
-        updatedAt: DateTime.now(),
-      ),
+    final reset = await resetEntryForManualRetry(
+      _db,
+      id,
+      ownerUserId: _localOwnerId,
     );
-    await processQueue();
+    if (!reset) return;
+    await _updateBanner();
+    await processQueue(ignoreBackoff: true);
   }
 
-  bool _isUnknownKind(String kind) {
+  bool _isUnknownKind(String kind) => isUnknownOutboxKind(kind);
+
+  static bool isUnknownOutboxKind(String kind) {
     const known = {
       'notification',
       'analytics',
@@ -909,7 +930,7 @@ class SyncOutboxService {
             );
         return _ExecResult.success;
       case 'crm_sync_all':
-        await ref.read(cloudCrmRepositoryProvider).syncAllForSignedInUser();
+        await ref.read(cloudCrmRepositoryProvider).syncAllForSignedInUser(rethrowOnError: true);
         await ref.read(cloudCrmEnrichmentRepositoryProvider).syncPullSafe();
         final taskUser = ref.read(authStateProvider).valueOrNull;
         if (taskUser != null) {

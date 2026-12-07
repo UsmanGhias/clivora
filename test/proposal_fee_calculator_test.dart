@@ -106,4 +106,51 @@ void main() {
       contains('Opened by client ('),
     );
   });
+
+  test('isMarketplaceJobListing treats direct Clivora jobs and crawled jobs as jobs, not need posts', () {
+    expect(
+      isMarketplaceJobListing({
+        'id': 'job-1',
+        'entry_kind': 'job',
+        'is_crawled_job': false,
+        'company_name': '',
+      }),
+      isTrue,
+    );
+    expect(
+      isMarketplaceJobListing({
+        'id': 'job-2',
+        'is_crawled_job': false,
+        'company_name': 'CODCrafters',
+      }),
+      isTrue,
+    );
+    expect(
+      isMarketplaceJobListing({
+        'id': 'need-1',
+        'entry_kind': 'need',
+        'is_crawled_job': false,
+      }),
+      isFalse,
+    );
+  });
+
+  test('buildMobileMilestoneSplitPlan generates exact-sum milestone splits', () {
+    final two = buildMobileMilestoneSplitPlan(
+      totalAmount: 1001,
+      totalDays: 15,
+      template: 'two_phase',
+    );
+    expect(two, contains('1. Kickoff & Core Implementation (\$500.50 USD) - Day 1 to Day 8'));
+    expect(two, contains('2. QA, Revisions & Production Handoff (\$500.50 USD) - Day 9 to Day 15'));
+
+    final three = buildMobileMilestoneSplitPlan(
+      totalAmount: 3000,
+      totalDays: 20,
+      template: 'three_phase',
+    );
+    expect(three, contains('1. Architecture, Schema & Wireframes (\$900 USD) - Day 1 to Day 5'));
+    expect(three, contains('2. Core Build & Staging Demo (\$1200 USD) - Day 6 to Day 15'));
+    expect(three, contains('3. Testing, Launch & Handover (\$900 USD) - Day 16 to Day 20'));
+  });
 }

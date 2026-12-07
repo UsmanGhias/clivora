@@ -198,7 +198,7 @@ class CloudCrmRepository {
 
   /// Pull newer/missing cloud rows first so stale mobile state never clobbers web edits,
   /// then push only local rows that are new or strictly newer than cloud.
-  Future<void> syncAllForSignedInUser() async {
+  Future<void> syncAllForSignedInUser({bool rethrowOnError = false}) async {
     final uid = SupabaseAuthHelper.currentUid;
     final user = ref.read(authStateProvider).valueOrNull;
     if (uid == null || user == null) return;
@@ -248,6 +248,7 @@ class CloudCrmRepository {
       }
     } catch (e) {
       debugPrint('Cloud CRM syncAll failed: $e');
+      if (rethrowOnError) rethrow;
     }
   }
 
