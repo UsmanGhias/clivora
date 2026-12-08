@@ -335,3 +335,157 @@ String buildMobileMilestoneSplitPlan({
     '3. Testing, Launch & Handover$l3 - Day ${d1 + d2 + 1} to Day ${d1 + d2 + d3}',
   ].join('\n');
 }
+
+/// Formats the proposal counterpart line without leaking private need client names
+/// prior to hire while still showing public company names on Connect job postings.
+String formatProposalCounterpartLabel({
+  required bool isClient,
+  required String status,
+  required String counterpartName,
+  bool isPublicJob = false,
+}) {
+  if (isClient) {
+    return 'Candidate: $counterpartName';
+  }
+  final s = status.toLowerCase();
+  if (s == 'accepted') {
+    return 'Client: $counterpartName';
+  }
+  if (isPublicJob && counterpartName.trim().isNotEmpty && counterpartName != 'Client') {
+    return 'Company: $counterpartName';
+  }
+  return 'Client: Hidden until hire';
+}
+
+class MobileProposalSummary {
+  const MobileProposalSummary({
+    required this.totalCount,
+    required this.activeCount,
+    required this.hiredCount,
+    required this.openedCount,
+    required this.activeMinor,
+    required this.hiredMinor,
+    required this.averageMinor,
+    required this.freelancerSavedVsUpworkMinor,
+    required this.clientSavedVsUpworkMinor,
+  });
+
+  final int totalCount;
+  final int activeCount;
+  final int hiredCount;
+  final int openedCount;
+  final int activeMinor;
+  final int hiredMinor;
+  final int averageMinor;
+  final int freelancerSavedVsUpworkMinor;
+  final int clientSavedVsUpworkMinor;
+
+  double get activeVolume => activeMinor / 100.0;
+  double get hiredVolume => hiredMinor / 100.0;
+  double get averageBid => averageMinor / 100.0;
+  double get freelancerSavedVsUpwork => freelancerSavedVsUpworkMinor / 100.0;
+  double get clientSavedVsUpwork => clientSavedVsUpworkMinor / 100.0;
+}
+
+/// Summarizes mobile Connect proposals in integer minor units.
+MobileProposalSummary summarizeMobileProposals(List<Map<String, dynamic>> rows) {
+  if (rows.isEmpty) {
+    return const MobileProposalSummary(
+      totalCount: 0,
+      activeCount: 0,
+      hiredCount: 0,
+      openedCount: 0,
+      activeMinor: 0,
+      hiredMinor: 0,
+      averageMinor: 0,
+      freelancerSavedVsUpworkMinor: 0,
+      clientSavedVsUpworkMinor: 0,
+    );
+  }
+
+  var activeCount = 0;
+  var hiredCount = 0;
+  var openedCount = 0;
+  var activeMinor = 0;
+  var hiredMinor = 0;
+  var totalMinor = 0;
+  var highestMinor = 0;
+
+  for (final r in rows) {
+    final status = (r['status']?.toString() ?? 'pending').toLowerCase();
+    final amt = double.tryParse(r['amount']?.toString() ?? '0') ?? 0;
+    final minor = amt.isFinite && amt > 0 ? (amt * 100).round() : 0;
+    totalMinor += minor;
+    if (minor > highestMinor) highestMinor = minor;
+
+    if (r['is_viewed'] == true ||
+        status == 'viewed' ||
+        status == 'shortlisted' ||
+        status == 'accepted') {
+      openedCount += 1;
+    }
+
+    if (status == 'accepted') {
+      hiredCount += 1;
+      hiredMinor += minor;
+    } else if (status != 'declined' && status != 'withdrawn') {
+      activeCount += 1;
+      activeMinor += minor;
+    }
+  }
+
+  final savingsMinor = activeMinor + hiredMinor;
+  return MobileProposalSummary(
+    totalCount: rows.length,
+    activeCount: activeCount,
+    hiredCount: hiredCount,
+    openedCount: openedCount,
+    activeMinor: activeMinor,
+    hiredMinor: hiredMinor,
+    averageMinor: (totalMinor / rows.length).round(),
+    freelancerSavedVsUpworkMinor: (savingsMinor * 10 / 100).round(),
+    clientSavedVsUpworkMinor: (highestMinor * 799 / 10000).round(),
+  );
+}
+
+/// Sorts mobile proposal rows by newest, lowest_bid, highest_bid, or fastest.
+List<Map<String, dynamic>> sortMobileProposals(
+  List<Map<String, dynamic>> rows,
+  String sortBy,
+) {
+  final copy = List<Map<String, dynamic>>.from(rows);
+  double amountOf(Map<String, dynamic> r) =>
+      double.tryParse(r['amount']?.toString() ?? '0') ?? 0;
+  int createdMs(Map<String, dynamic> r) =>
+      DateTime.tryParse(r['created_at']?.toString() ?? '')?.millisecondsSinceEpoch ?? 0;
+  int daysOf(Map<String, dynamic> r) {
+    final d = int.tryParse(r['timeline_days']?.toString() ?? '');
+    return (d != null && d > 0) ? d : 1 << 30;
+  }
+
+  switch (sortBy) {
+    case 'lowest_bid':
+      copy.sort((a, b) {
+        final cmp = amountOf(a).compareTo(amountOf(b));
+        return cmp != 0 ? cmp : createdMs(b).compareTo(createdMs(a));
+      });
+      break;
+    case 'highest_bid':
+      copy.sort((a, b) {
+        final cmp = amountOf(b).compareTo(amountOf(a));
+        return cmp != 0 ? cmp : createdMs(b).compareTo(createdMs(a));
+      });
+      break;
+    case 'fastest':
+      copy.sort((a, b) {
+        final cmp = daysOf(a).compareTo(daysOf(b));
+        return cmp != 0 ? cmp : amountOf(a).compareTo(amountOf(b));
+      });
+      break;
+    case 'newest':
+    default:
+      copy.sort((a, b) => createdMs(b).compareTo(createdMs(a)));
+      break;
+  }
+  return copy;
+}

@@ -26,6 +26,7 @@ class _ConnectProposalsScreenState
   String? _busyId;
   String? _error;
   String _filter = 'all';
+  String _sortBy = 'newest';
   final Set<String> _expandedIds = {};
   List<Map<String, dynamic>> _proposals = [];
 
@@ -211,7 +212,8 @@ class _ConnectProposalsScreenState
       counts[bucket] = (counts[bucket] ?? 0) + 1;
     }
 
-    final filtered = _proposals.where((row) {
+    final summary = summarizeMobileProposals(_proposals);
+    final matching = _proposals.where((row) {
       final bucket = _bucketFor(row['status'] as String? ?? 'pending');
       if (_filter != 'all' && bucket != _filter) return false;
       if (query.isEmpty) return true;
@@ -223,6 +225,7 @@ class _ConnectProposalsScreenState
       ].whereType<Object>().join(' ').toLowerCase();
       return hay.contains(query);
     }).toList();
+    final filtered = sortMobileProposals(matching, _sortBy);
 
     return ClivoraScaffold(
       title: isClient ? 'Received Proposals' : 'My Proposals',
@@ -237,19 +240,87 @@ class _ConnectProposalsScreenState
               ? Center(child: Text(_error!, style: const TextStyle(color: ClivoraColors.errorRed)))
               : Column(
                   children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
-                      child: TextField(
-                        controller: _searchCtrl,
-                        onChanged: (_) => setState(() {}),
-                        decoration: InputDecoration(
-                          hintText: 'Search proposals, roles, or clients...',
-                          prefixIcon: const Icon(Icons.search, size: 18),
-                          isDense: true,
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
+                    if (_proposals.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: _summaryPill(
+                                context,
+                                isClient ? 'Avg Bid' : 'Pipeline',
+                                isClient
+                                    ? '\$${summary.averageBid.toStringAsFixed(0)}'
+                                    : '\$${(summary.activeVolume + summary.hiredVolume).toStringAsFixed(0)}',
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: _summaryPill(
+                                context,
+                                isClient ? 'Hired' : 'Opened',
+                                isClient
+                                    ? '${summary.hiredCount} / ${summary.totalCount}'
+                                    : '${summary.openedCount} / ${summary.totalCount}',
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: _summaryPill(
+                                context,
+                                'Saved vs Upwork',
+                                '+\$${(isClient ? summary.clientSavedVsUpwork : summary.freelancerSavedVsUpwork).toStringAsFixed(0)}',
+                                highlight: true,
+                              ),
+                            ),
+                          ],
                         ),
+                      ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _searchCtrl,
+                              onChanged: (_) => setState(() {}),
+                              decoration: InputDecoration(
+                                hintText: 'Search proposals, roles, or clients...',
+                                prefixIcon: const Icon(Icons.search, size: 18),
+                                isDense: true,
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          DropdownButtonHideUnderline(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: Theme.of(context).dividerColor),
+                              ),
+                              child: DropdownButton<String>(
+                                value: _sortBy,
+                                isDense: true,
+                                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                items: const [
+                                  DropdownMenuItem(value: 'newest', child: Text('Newest')),
+                                  DropdownMenuItem(value: 'lowest_bid', child: Text('Lowest bid')),
+                                  DropdownMenuItem(value: 'fastest', child: Text('Fastest')),
+                                  DropdownMenuItem(value: 'highest_bid', child: Text('Highest bid')),
+                                ],
+                                onChanged: (val) {
+                                  if (val != null) setState(() => _sortBy = val);
+                                },
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                     SingleChildScrollView(
@@ -356,11 +427,12 @@ class _ConnectProposalsScreenState
                                                   ),
                                                   const SizedBox(height: 2),
                                                   Text(
-                                                    isClient
-                                                        ? 'Candidate: $counterpartName'
-                                                        : (bucket == 'accepted'
-                                                            ? 'Client: $counterpartName'
-                                                            : 'Client: Hidden until hire · $counterpartName'),
+                                                    formatProposalCounterpartLabel(
+                                                      isClient: isClient,
+                                                      status: status,
+                                                      counterpartName: counterpartName,
+                                                      isPublicJob: row['job_id'] != null,
+                                                    ),
                                                     style: TextStyle(
                                                       fontSize: 12,
                                                       color: ClivoraColors.textSecondary,
@@ -582,6 +654,48 @@ class _ConnectProposalsScreenState
                     ),
                   ],
                 ),
+    );
+  }
+
+  Widget _summaryPill(
+    BuildContext context,
+    String label,
+    String value, {
+    bool highlight = false,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: highlight ? Colors.teal.shade50 : Theme.of(context).cardColor,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: highlight ? Colors.teal.shade200 : Theme.of(context).dividerColor,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+              color: highlight ? Colors.teal.shade800 : ClivoraColors.textSecondary,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w800,
+              color: highlight ? Colors.teal.shade900 : ClivoraColors.primaryDark,
+            ),
+          ),
+        ],
+      ),
     );
   }
 

@@ -305,4 +305,51 @@ void main() {
     final unknownRow = active.firstWhere((r) => r.id == unknownId);
     expect(unknownRow.status, 'permanently_failed');
   });
+
+  test('computeOfflineRecheckDelay schedules 45s fallback when pending items exist without future retry timestamp', () {
+    final now = DateTime.utc(2026, 12, 8, 12, 0, 0);
+    expect(
+      SyncOutboxService.computeOfflineRecheckDelay(pendingCount: 0, nextRetryAt: null, now: now),
+      isNull,
+    );
+    expect(
+      SyncOutboxService.computeOfflineRecheckDelay(pendingCount: 2, nextRetryAt: null, now: now),
+      const Duration(seconds: 45),
+    );
+    expect(
+      SyncOutboxService.computeOfflineRecheckDelay(
+        pendingCount: 1,
+        nextRetryAt: now.add(const Duration(seconds: 120)),
+        now: now,
+      ),
+      const Duration(seconds: 120),
+    );
+  });
+
+  test('computeInvoiceMinorFields guarantees integer arithmetic closure on fractional taxes', () {
+    final m = CloudCrmRepository.computeInvoiceMinorFields(
+      subtotal: 10.10,
+      taxRate: 5.0,
+      discount: 1.00,
+      amountPaid: 5.00,
+    );
+    expect(m.subtotalMinor, 1010);
+    expect(m.taxMinor, 51);
+    expect(m.discountMinor, 100);
+    expect(m.totalMinor, m.subtotalMinor - m.discountMinor + m.taxMinor);
+    expect(m.totalMinor, 961);
+    expect(m.amountPaidMinor, 500);
+
+    final nonFinite = CloudCrmRepository.computeInvoiceMinorFields(
+      subtotal: double.nan,
+      taxRate: double.infinity,
+      discount: double.negativeInfinity,
+      amountPaid: double.nan,
+    );
+    expect(nonFinite.subtotalMinor, 0);
+    expect(nonFinite.taxMinor, 0);
+    expect(nonFinite.discountMinor, 0);
+    expect(nonFinite.totalMinor, 0);
+    expect(nonFinite.amountPaidMinor, 0);
+  });
 }

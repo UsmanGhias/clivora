@@ -153,4 +153,87 @@ void main() {
     expect(three, contains('2. Core Build & Staging Demo (\$1200 USD) - Day 6 to Day 15'));
     expect(three, contains('3. Testing, Launch & Handover (\$900 USD) - Day 16 to Day 20'));
   });
+
+  test('formatProposalCounterpartLabel avoids leaking private client names before hire', () {
+    expect(
+      formatProposalCounterpartLabel(
+        isClient: false,
+        status: 'pending',
+        counterpartName: 'PrivateUser',
+        isPublicJob: false,
+      ),
+      'Client: Hidden until hire',
+    );
+    expect(
+      formatProposalCounterpartLabel(
+        isClient: false,
+        status: 'pending',
+        counterpartName: 'Acme Studio',
+        isPublicJob: true,
+      ),
+      'Company: Acme Studio',
+    );
+    expect(
+      formatProposalCounterpartLabel(
+        isClient: false,
+        status: 'accepted',
+        counterpartName: 'Acme Studio',
+        isPublicJob: false,
+      ),
+      'Client: Acme Studio',
+    );
+    expect(
+      formatProposalCounterpartLabel(
+        isClient: true,
+        status: 'pending',
+        counterpartName: 'Ali Raza',
+      ),
+      'Candidate: Ali Raza',
+    );
+  });
+
+  test('summarizeMobileProposals and sortMobileProposals match web KPI semantics', () {
+    final sample = [
+      {
+        'id': 'p1',
+        'amount': 2500,
+        'timeline_days': 14,
+        'status': 'pending',
+        'is_viewed': false,
+        'created_at': '2026-12-01T10:00:00.000Z',
+      },
+      {
+        'id': 'p2',
+        'amount': 1200,
+        'timeline_days': 21,
+        'status': 'accepted',
+        'is_viewed': true,
+        'created_at': '2026-12-03T10:00:00.000Z',
+      },
+      {
+        'id': 'p3',
+        'amount': 3800,
+        'timeline_days': 7,
+        'status': 'declined',
+        'is_viewed': false,
+        'created_at': '2026-12-02T10:00:00.000Z',
+      },
+    ];
+
+    expect(sortMobileProposals(sample, 'newest').map((e) => e['id']), ['p2', 'p3', 'p1']);
+    expect(sortMobileProposals(sample, 'lowest_bid').map((e) => e['id']), ['p2', 'p1', 'p3']);
+    expect(sortMobileProposals(sample, 'highest_bid').map((e) => e['id']), ['p3', 'p1', 'p2']);
+    expect(sortMobileProposals(sample, 'fastest').map((e) => e['id']), ['p3', 'p1', 'p2']);
+
+    final summary = summarizeMobileProposals(sample);
+    expect(summary.totalCount, 3);
+    expect(summary.activeCount, 1);
+    expect(summary.hiredCount, 1);
+    expect(summary.openedCount, 1);
+    expect(summary.activeVolume, 2500);
+    expect(summary.hiredVolume, 1200);
+    expect(summary.averageBid, 2500);
+    expect(summary.freelancerSavedVsUpwork, 370);
+    expect(summary.clientSavedVsUpwork, 303.62);
+  });
 }

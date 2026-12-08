@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/auth/auth_service.dart';
+import '../../core/auth/user_roles.dart';
 import '../../core/cloud/supabase_auth_helper.dart';
 import '../../core/services/marketplace/connect_credits.dart';
 import '../../core/services/marketplace/connect_marketplace_service.dart';
@@ -242,7 +244,11 @@ class _ConnectMilestonesScreenState
   @override
   Widget build(BuildContext context) {
     final myUid = SupabaseAuthHelper.currentUid;
+    final currentUser = ref.watch(authStateProvider).valueOrNull;
+    final isClientRole = isClientUser(currentUser);
     final summary = computeMobileEscrowSummary(_milestones);
+    final savedVsUpwork =
+        isClientRole ? summary.clientSavedVsUpwork : summary.freelancerSavedVsUpwork;
 
     final filtered = _filter == 'all'
         ? _milestones
@@ -288,6 +294,16 @@ class _ConnectMilestonesScreenState
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
               child: Row(
                 children: [
+                  if (summary.pendingMinor > 0) ...[
+                    Expanded(
+                      child: _kpiTile(
+                        'Pending',
+                        '\$${summary.pending.toStringAsFixed(0)}',
+                        Colors.amber.shade800,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
                   Expanded(
                     child: _kpiTile(
                       'Locked',
@@ -307,7 +323,7 @@ class _ConnectMilestonesScreenState
                   Expanded(
                     child: _kpiTile(
                       'Saved vs Upwork',
-                      '\$${summary.freelancerSavedVsUpwork.toStringAsFixed(0)}',
+                      '\$${savedVsUpwork.toStringAsFixed(0)}',
                       ClivoraColors.primaryDark,
                     ),
                   ),
@@ -509,13 +525,26 @@ class _ConnectMilestonesScreenState
             ],
           ),
           const SizedBox(height: 6),
-          Text(
-            formatCurrency(amount, symbol: currencySymbol(currency)),
-            style: const TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w800,
-              color: ClivoraColors.primaryDark,
-            ),
+          Row(
+            children: [
+              Text(
+                formatCurrency(amount, symbol: currencySymbol(currency)),
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: ClivoraColors.primaryDark,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                '\$0.00 Platform Fee (0%)',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.green.shade700,
+                ),
+              ),
+            ],
           ),
           if (row['notes'] != null && (row['notes'] as String).isNotEmpty) ...[
             const SizedBox(height: 8),

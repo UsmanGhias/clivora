@@ -26,6 +26,36 @@ class CloudCrmRepository {
 
   SupabaseClient get _db => SupabaseAuthHelper.client;
 
+  /// Computes integer minor-unit invoice fields with exact arithmetic closure
+  /// (`totalMinor = subtotalMinor - discountMinor + taxMinor`).
+  static ({
+    int subtotalMinor,
+    int taxMinor,
+    int discountMinor,
+    int totalMinor,
+    int amountPaidMinor,
+  }) computeInvoiceMinorFields({
+    required double subtotal,
+    required double taxRate,
+    required double discount,
+    required double amountPaid,
+  }) {
+    final subtotalMinor = subtotal.isFinite ? (subtotal * 100).round() : 0;
+    final taxMinor = (subtotal.isFinite && taxRate.isFinite)
+        ? (subtotalMinor * taxRate / 100).round()
+        : 0;
+    final discountMinor = discount.isFinite ? (discount * 100).round() : 0;
+    final totalMinor = subtotalMinor - discountMinor + taxMinor;
+    final amountPaidMinor = amountPaid.isFinite ? (amountPaid * 100).round() : 0;
+    return (
+      subtotalMinor: subtotalMinor,
+      taxMinor: taxMinor,
+      discountMinor: discountMinor,
+      totalMinor: totalMinor,
+      amountPaidMinor: amountPaidMinor,
+    );
+  }
+
   /// Returns true when the cloud row has a strictly newer timestamp than local.
   static bool shouldPullCloudRow({
     required DateTime localUpdated,
@@ -164,6 +194,12 @@ class CloudCrmRepository {
     try {
       lineItems = parseLineItems(row.lineItems).map((e) => e.toJson()).toList();
     } catch (_) {}
+    final minor = computeInvoiceMinorFields(
+      subtotal: row.subtotal,
+      taxRate: row.taxRate,
+      discount: row.discount,
+      amountPaid: row.amountPaid,
+    );
     await _upsertByLocalId(
       table: 'crm_invoices',
       uid: uid,
@@ -182,11 +218,11 @@ class CloudCrmRepository {
         'discount': row.discount,
         'total': row.total,
         'amount_paid': row.amountPaid,
-        'subtotal_minor': (row.subtotal * 100).round(),
-        'tax_minor': ((row.subtotal * row.taxRate / 100) * 100).round(),
-        'discount_minor': (row.discount * 100).round(),
-        'total_minor': (row.total * 100).round(),
-        'amount_paid_minor': (row.amountPaid * 100).round(),
+        'subtotal_minor': minor.subtotalMinor,
+        'tax_minor': minor.taxMinor,
+        'discount_minor': minor.discountMinor,
+        'total_minor': minor.totalMinor,
+        'amount_paid_minor': minor.amountPaidMinor,
         'currency': row.currency,
         'line_items': lineItems,
         'issue_date': row.issueDate.toUtc().toIso8601String(),

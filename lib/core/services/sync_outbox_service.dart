@@ -48,9 +48,11 @@ class SyncOutboxService {
   bool _migrating = false;
   bool _processing = false;
   bool _recheckRequested = false;
+  bool _disposed = false;
   Timer? _retryWakeupTimer;
 
   void dispose() {
+    _disposed = true;
     _retryWakeupTimer?.cancel();
     _retryWakeupTimer = null;
   }
@@ -635,20 +637,37 @@ class SyncOutboxService {
         }
       } while (_recheckRequested);
 
-      final nextRetryAt = await _db.nextOutboxRetryAt(ownerUserId: _localOwnerId);
-      final wakeupDelay = computeRetryWakeupDelay(nextRetryAt);
-      if (wakeupDelay != null) {
-        _retryWakeupTimer = Timer(wakeupDelay, () async {
-          if (SupabaseAuthHelper.currentUid == null) return;
-          if (await ref.read(connectivityServiceProvider).isOnlineNow()) {
-            await processQueue();
-          }
-        });
-      }
+      await _scheduleRetryWakeup();
     } finally {
       _recheckRequested = false;
       _processing = false;
     }
+  }
+
+  Future<void> _scheduleRetryWakeup({Duration? overrideDelay}) async {
+    if (_disposed) return;
+    _retryWakeupTimer?.cancel();
+    _retryWakeupTimer = null;
+
+    final nextRetryAt = await _db.nextOutboxRetryAt(ownerUserId: _localOwnerId);
+    final pending = nextRetryAt == null
+        ? await _db.countPendingOutbox(ownerUserId: _localOwnerId)
+        : 0;
+    final wakeupDelay = overrideDelay ??
+        computeOfflineRecheckDelay(
+          pendingCount: pending,
+          nextRetryAt: nextRetryAt,
+        );
+    if (wakeupDelay == null || _disposed) return;
+
+    _retryWakeupTimer = Timer(wakeupDelay, () async {
+      if (_disposed || SupabaseAuthHelper.currentUid == null) return;
+      if (await ref.read(connectivityServiceProvider).isOnlineNow()) {
+        await processQueue();
+      } else {
+        await _scheduleRetryWakeup(overrideDelay: const Duration(seconds: 45));
+      }
+    });
   }
 
   /// Computes a bounded timer delay (1s..5m) for the next retry wakeup, or null if none.
@@ -658,6 +677,19 @@ class SyncOutboxService {
     if (rawDelay < const Duration(seconds: 1)) return const Duration(seconds: 1);
     if (rawDelay > const Duration(minutes: 5)) return const Duration(minutes: 5);
     return rawDelay;
+  }
+
+  /// Schedules a bounded 45s recheck when pending/retrying items remain without
+  /// a future backoff timestamp (for example, after waking up while still offline).
+  static Duration? computeOfflineRecheckDelay({
+    required int pendingCount,
+    DateTime? nextRetryAt,
+    DateTime? now,
+  }) {
+    final retryDelay = computeRetryWakeupDelay(nextRetryAt, now: now);
+    if (retryDelay != null) return retryDelay;
+    if (pendingCount > 0) return const Duration(seconds: 45);
+    return null;
   }
 
   Duration _backoff(int retries) {
