@@ -490,7 +490,9 @@ final appRouter = GoRouter(
     GoRoute(
       parentNavigatorKey: _rootNavigatorKey,
       path: '/connect/milestones',
-      builder: (context, state) => const ConnectMilestonesScreen(),
+      builder: (context, state) => ConnectMilestonesScreen(
+        highlightMilestoneId: state.uri.queryParameters['milestone'],
+      ),
     ),
     GoRoute(
       parentNavigatorKey: _rootNavigatorKey,

@@ -236,4 +236,26 @@ void main() {
     expect(summary.freelancerSavedVsUpwork, 370);
     expect(summary.clientSavedVsUpwork, 303.62);
   });
+
+  test('extractMilestoneIdFromAcceptResult and buildEscrowCheckoutUri resolve milestone handoff', () {
+    expect(
+      extractMilestoneIdFromAcceptResult({
+        'success': true,
+        'milestone_id': 'ms-abc-123',
+        'redirect_url': '/checkout/escrow?milestone=ms-abc-123',
+      }),
+      'ms-abc-123',
+    );
+    expect(
+      extractMilestoneIdFromAcceptResult({
+        'redirect_url': '/checkout/escrow?milestone=ms-from-url',
+      }),
+      'ms-from-url',
+    );
+    expect(extractMilestoneIdFromAcceptResult(null), isNull);
+    expect(extractMilestoneIdFromAcceptResult({'milestone_id': '  '}), isNull);
+
+    final uri = buildEscrowCheckoutUri('ms-abc-123');
+    expect(uri.toString(), 'https://clivora.io/checkout/escrow?milestone=ms-abc-123');
+  });
 }

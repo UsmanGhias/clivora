@@ -13,7 +13,9 @@ import '../../shared/widgets/clivora_scaffold.dart';
 import '../../shared/widgets/empty_state.dart';
 
 class ConnectMilestonesScreen extends ConsumerStatefulWidget {
-  const ConnectMilestonesScreen({super.key});
+  const ConnectMilestonesScreen({super.key, this.highlightMilestoneId});
+
+  final String? highlightMilestoneId;
 
   @override
   ConsumerState<ConnectMilestonesScreen> createState() =>
@@ -227,9 +229,7 @@ class _ConnectMilestonesScreenState
   Future<void> _fundEscrowViaWeb(Map<String, dynamic> row) async {
     final id = row['id']?.toString();
     if (id == null || id.isEmpty) return;
-    final uri = Uri.parse(
-      'https://clivora.io/checkout/escrow?milestone=${Uri.encodeQueryComponent(id)}',
-    );
+    final uri = buildEscrowCheckoutUri(id);
     final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
     if (!launched && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -253,6 +253,16 @@ class _ConnectMilestonesScreenState
     final filtered = _filter == 'all'
         ? _milestones
         : _milestones.where((m) => m['status'] == _filter).toList();
+    final highlightId = widget.highlightMilestoneId?.trim();
+    final highlightedPending = (highlightId != null && highlightId.isNotEmpty)
+        ? _milestones.cast<Map<String, dynamic>?>().firstWhere(
+              (m) =>
+                  m?['id']?.toString() == highlightId &&
+                  m?['client_user_id'] == myUid &&
+                  (m?['status'] == 'pending' || m?['status'] == 'pending_funding'),
+              orElse: () => null,
+            )
+        : null;
 
     return ClivoraScaffold(
       title: 'Milestones & Escrow',
@@ -289,6 +299,42 @@ class _ConnectMilestonesScreenState
               ],
             ),
           ),
+          if (!_loading && highlightedPending != null)
+            Container(
+              margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.amber.shade50,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.amber.shade300),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.lock_outline, color: Colors.amber.shade900, size: 20),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Kickoff milestone "${highlightedPending['title'] ?? 'Contract Milestone'}" is ready for \$${highlightedPending['amount']} escrow deposit (0% fee).',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.amber.shade900,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: () => _fundEscrowViaWeb(highlightedPending),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: ClivoraColors.primary,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                    ),
+                    child: const Text('Fund Escrow'),
+                  ),
+                ],
+              ),
+            ),
           if (!_loading && _milestones.isNotEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
@@ -481,12 +527,18 @@ class _ConnectMilestonesScreenState
         break;
     }
 
+    final isHighlighted = widget.highlightMilestoneId != null &&
+        widget.highlightMilestoneId == row['id']?.toString();
+
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: Theme.of(context).cardColor,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Theme.of(context).dividerColor),
+        border: Border.all(
+          color: isHighlighted ? ClivoraColors.primary : Theme.of(context).dividerColor,
+          width: isHighlighted ? 2 : 1,
+        ),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.02),

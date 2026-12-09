@@ -352,4 +352,25 @@ void main() {
     expect(nonFinite.totalMinor, 0);
     expect(nonFinite.amountPaidMinor, 0);
   });
+
+  test('coalesceOutboxForEnqueue deduplicates pending calendar_event mutations', () async {
+    await db.insertSyncOutbox(
+      SyncOutboxEntriesCompanion.insert(
+        operationId: 'cal-1',
+        kind: 'calendar_event',
+        payloadJson: const Value('{"localId":5,"title":"Kickoff"}'),
+        status: const Value('pending'),
+      ),
+    );
+
+    final removed = await SyncOutboxService.coalesceOutboxForEnqueue(
+      db,
+      SyncOutboxItem(
+        kind: 'calendar_event',
+        payload: {'localId': 5, 'title': 'Kickoff Rescheduled'},
+      ),
+    );
+    expect(removed, 1);
+    expect(await db.listActiveOutbox(), isEmpty);
+  });
 }

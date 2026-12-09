@@ -489,3 +489,22 @@ List<Map<String, dynamic>> sortMobileProposals(
   }
   return copy;
 }
+
+/// Extracts the newly created milestone ID from `accept_proposal_and_create_milestone`.
+String? extractMilestoneIdFromAcceptResult(Map<String, dynamic>? result) {
+  if (result == null) return null;
+  final direct = result['milestone_id']?.toString().trim();
+  if (direct != null && direct.isNotEmpty) return direct;
+  final redirectUrl = result['redirect_url']?.toString().trim();
+  if (redirectUrl == null || redirectUrl.isEmpty) return null;
+  final uri = Uri.tryParse(redirectUrl);
+  final fromQuery = uri?.queryParameters['milestone']?.trim();
+  return (fromQuery != null && fromQuery.isNotEmpty) ? fromQuery : null;
+}
+
+/// Builds the canonical Clivora web escrow checkout URI for a milestone.
+Uri buildEscrowCheckoutUri(String milestoneId) {
+  return Uri.https('clivora.io', '/checkout/escrow', {
+    'milestone': milestoneId.trim(),
+  });
+}

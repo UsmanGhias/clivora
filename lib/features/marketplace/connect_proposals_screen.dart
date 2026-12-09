@@ -106,18 +106,23 @@ class _ConnectProposalsScreenState
     setState(() => _busyId = id);
     try {
       final svc = ref.read(connectMarketplaceServiceProvider);
-      await svc.acceptProposal(
+      final acceptResult = await svc.acceptProposal(
         proposalId: id,
         clientUserId: row['to_user_id']?.toString() ?? '',
         freelancerUserId: row['from_user_id']?.toString() ?? '',
         amount: amount,
       );
       if (!mounted) return;
+      final milestoneId = extractMilestoneIdFromAcceptResult(acceptResult);
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Proposal accepted. Kickoff milestone created.')),
+        const SnackBar(content: Text('Proposal accepted. Kickoff milestone ready for escrow.')),
       );
       _loadProposals();
-      context.push('/connect/milestones');
+      context.push(
+        milestoneId != null
+            ? '/connect/milestones?milestone=${Uri.encodeQueryComponent(milestoneId)}'
+            : '/connect/milestones',
+      );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(

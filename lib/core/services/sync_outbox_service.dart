@@ -436,6 +436,13 @@ class SyncOutboxService {
           isDelete: item.isTombstone,
           supersededKinds: const {'workspace_task'},
         );
+      case 'calendar_event':
+        if (localId == null) return null;
+        return (
+          id: 'calendar_event:$localId',
+          isDelete: item.isTombstone,
+          supersededKinds: const {'calendar_event'},
+        );
       default:
         return null;
     }
@@ -459,9 +466,12 @@ class SyncOutboxService {
       ),
     );
     await _updateBanner();
-    if (SupabaseAuthHelper.currentUid != null &&
-        await ref.read(connectivityServiceProvider).isOnlineNow()) {
-      await processQueue();
+    if (SupabaseAuthHelper.currentUid != null) {
+      if (await ref.read(connectivityServiceProvider).isOnlineNow()) {
+        await processQueue();
+      } else {
+        await _scheduleRetryWakeup();
+      }
     }
   }
 
